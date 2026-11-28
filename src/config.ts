@@ -1,0 +1,97 @@
+// Where pagehand keeps things, and the settings a user may change.
+//   config:   $XDG_CONFIG_HOME/pagehand/config.json
+//   profiles: $XDG_DATA_HOME/pagehand/profiles/<name>
+//   sockets:  $XDG_RUNTIME_DIR/pagehand (or the temp folder), with one log per browser
+// PAGEHAND_HOME puts all three in one folder, which the tests use.
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+
+export interface Config {
+  /** Which vault command signs in: rbw or bw. */
+  vault: "rbw" | "bw"
+  /** A browser no one has used for this long stops. Its profile keeps its sign-ins. */
+  idleMinutes: number
+  /** A browser whose processes pass this much memory is stopped. */
+  memoryMB: number
+  /** How many sessions the fresh browser holds at once. */
+  sessions: number
+  /** How long a session waits for a profile, or for a seat, before it gives up. */
+  waitSeconds: number
+  /** A holder with no command for this long, while someone waits, loses its turn. */
+  abandonMinutes: number
+  /** How long one command may take. */
+  deadlineSeconds: number
+  /** A Chromium or Chrome to use instead of the one patchright installs. */
+  executablePath?: string
+}
+
+export const DEFAULTS: Config = {
+  vault: "rbw",
+  idleMinutes: 10,
+  memoryMB: 3072,
+  sessions: 12,
+  waitSeconds: 90,
+  abandonMinutes: 3,
+  deadlineSeconds: 60,
+}
+
+const xdg = (name: string, fallback: string) => process.env[name] || path.join(os.homedir(), fallback)
+const home = process.env.PAGEHAND_HOME
+
+export const CONFIG_FILE = home
+  ? path.join(home, "config.json")
+  : path.join(xdg("XDG_CONFIG_HOME", ".config"), "pagehand", "config.json")
+export const PROFILES = home
+  ? path.join(home, "profiles")
+  : path.join(xdg("XDG_DATA_HOME", ".local/share"), "pagehand", "profiles")
+export const RUN = home
+  ? path.join(home, "run")
+  : process.env.XDG_RUNTIME_DIR
+    ? path.join(process.env.XDG_RUNTIME_DIR, "pagehand")
+    : path.join(os.tmpdir(), `pagehand-${os.userInfo().uid}`)
+
+/** The browser with no profile: no sign-ins, and each session has its own cookies. */
+export const FRESH = "fresh"
+
+export function loadConfig(): Config {
+  let file: Partial<Config> = {}
+  try {
+    file = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8"))
+  } catch (e: any) {
+    if (e.code !== "ENOENT") throw new Error(`${CONFIG_FILE} is not valid JSON: ${e.message}`, { cause: e })
+  }
+  const config = { ...DEFAULTS, ...file }
+  if (config.vault !== "rbw" && config.vault !== "bw") throw new Error(`vault in ${CONFIG_FILE} is rbw or bw`)
+  return config
+}
+
+export function ensureDirs(): void {
+  for (const d of [PROFILES, RUN]) fs.mkdirSync(d, { recursive: true, mode: 0o700 })
+}
+
+export const socketOf = (profile: string) => path.join(RUN, `${profile}.sock`)
+export const lockOf = (profile: string) => path.join(RUN, `${profile}.lock`)
+export const logOf = (profile: string) => path.join(RUN, `${profile}.log`)
+export const noteOf = (profile: string) => path.join(RUN, `${profile}.note`)
+export const profileDir = (profile: string) => path.join(PROFILES, profile)
+
+export function profileNames(): string[] {
+  try {
+    return fs.readdirSync(PROFILES).filter((n) => !n.startsWith("."))
+  } catch {
+    return []
+  }
+}
+
+/** The names in a list that share the most word starts with a name, best first, for a hint when a name is wrong. */
+export function near(name: string, list: string[]): string[] {
+  const split = (t: string) => t.toLowerCase().split(/[^a-z0-9]+/)
+  const words = split(name).filter((w) => w.length > 2)
+  return list
+    .map((n) => [n, words.filter((w) => split(n).some((t) => t.startsWith(w))).length] as const)
+    .filter(([, k]) => k > 0)
+    .sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)
+    .slice(0, 5)
+    .map(([n]) => n)
+}

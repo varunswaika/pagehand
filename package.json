@@ -1,0 +1,55 @@
+{
+  "name": "pagehand",
+  "version": "0.1.0",
+  "description": "A browser command for AI agents and scripts: signed-in profiles, @ref snapshots, and vault sign-in where the agent never sees the secret.",
+  "license": "MIT",
+  "author": "Varun Agarwal",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/varunswaika/pagehand.git"
+  },
+  "homepage": "https://github.com/varunswaika/pagehand#readme",
+  "bugs": {
+    "url": "https://github.com/varunswaika/pagehand/issues"
+  },
+  "keywords": [
+    "browser",
+    "cli",
+    "ai-agents",
+    "automation",
+    "playwright",
+    "webauthn",
+    "passkey",
+    "bitwarden"
+  ],
+  "type": "module",
+  "bin": {
+    "pagehand": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-concurrency=1 tests/*.test.ts",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write ."
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "dependencies": {
+    "patchright": "1.64.3"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.4",
+    "eslint": "^10.16.0",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0"
+  }
+}

@@ -1,0 +1,101 @@
+// --human: a person's pace, for sites you would rather not hammer. The mouse travels to a thing in a slight curve, the
+// page scrolls to it by the wheel, a beat passes before a click, keys go one at a time at an uneven pace, and a page
+// that loads is looked at for a moment. Without --human, commands run at full speed.
+import type { Locator, Page } from "patchright"
+
+export const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+export const rnd = (a: number, b: number) => a + Math.random() * (b - a)
+
+export interface Pointer {
+  mouse?: { x: number; y: number }
+}
+
+async function view(p: Page) {
+  return p.viewportSize() || p.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+}
+
+async function glide(s: Pointer, p: Page, x: number, y: number) {
+  const from = s.mouse || { x: rnd(200, 600), y: rnd(150, 400) }
+  const mid = { x: (from.x + x) / 2 + rnd(-60, 60), y: (from.y + y) / 2 + rnd(-40, 40) }
+  const steps = Math.max(6, Math.min(30, Math.round(Math.hypot(x - from.x, y - from.y) / 30)))
+  await p.mouse.move(mid.x, mid.y, { steps: Math.ceil(steps / 2) })
+  await p.mouse.move(x, y, { steps: Math.ceil(steps / 2) })
+  s.mouse = { x, y }
+}
+
+/** A moment's look after a page loads. */
+export async function settle(s: Pointer, p: Page) {
+  const v = await view(p)
+  await pause(rnd(1200, 3500))
+  await glide(s, p, rnd(v.width * 0.3, v.width * 0.7), rnd(v.height * 0.3, v.height * 0.7)).catch(() => {})
+}
+
+export async function wheel(s: Pointer, p: Page, dx: number, dy: number) {
+  const v = await view(p)
+  if (!s.mouse) await glide(s, p, v.width / 2, v.height / 2)
+  let left = Math.abs(dx || dy)
+  while (left > 0) {
+    const step = Math.min(left, rnd(80, 170))
+    await p.mouse.wheel(dx ? Math.sign(dx) * step : 0, dy ? Math.sign(dy) * step : 0)
+    left -= step
+    await pause(rnd(30, 120))
+  }
+}
+
+/** Scrolls a thing into the middle of the view and moves the mouse onto it. Returns where on it the mouse is. */
+export async function reach(s: Pointer, el: Locator) {
+  const p = el.page()
+  await el.waitFor({ state: "visible", timeout: 10000 })
+  const v = await view(p)
+  let was = NaN
+  for (let i = 0; i < 30; i++) {
+    const b = await el.boundingBox()
+    if (!b) break
+    const mid = b.y + b.height / 2
+    // Near the middle, or the page will not scroll further (a thing at the very top or bottom).
+    if ((mid > v.height * 0.15 && mid < v.height * 0.85) || Math.abs(mid - was) < 1) break
+    was = mid
+    await wheel(s, p, 0, Math.sign(mid - v.height / 2) * Math.min(Math.abs(mid - v.height / 2), rnd(120, 260)))
+  }
+  await pause(rnd(400, 1500))
+  const b = await el.boundingBox()
+  if (!b) return null
+  const at = { x: b.width * rnd(0.3, 0.7), y: b.height * rnd(0.3, 0.7) }
+  await glide(s, p, b.x + at.x, b.y + at.y)
+  return at
+}
+
+export async function press(s: Pointer, el: Locator, t: { timeout: number }) {
+  const at = await reach(s, el)
+  await pause(rnd(60, 220))
+  await el.click({ ...t, delay: rnd(40, 120), ...(at ? { position: at } : {}) })
+}
+
+/** Types text key by key. With clear, the field is emptied first. */
+export async function keys(s: Pointer, el: Locator, text: string, clear: boolean, t: { timeout: number }) {
+  const p = el.page()
+  // A date, colour or file field takes no keys, so it is set directly.
+  const type = await el.evaluate((e) => (e as HTMLInputElement).type || "", undefined, t)
+  if (clear && /^(date|time|datetime-local|month|week|color|range|file|checkbox|radio)$/.test(type))
+    return el.fill(text, t)
+  // A box that already has the caret keeps it, so words typed in parts stay in order.
+  const focused = await el.evaluate(
+    (e) => e === document.activeElement || e.contains(document.activeElement),
+    undefined,
+    t,
+  )
+  if (!focused) await press(s, el, t)
+  if (clear) {
+    await p.keyboard.press("ControlOrMeta+A")
+    await p.keyboard.press("Backspace")
+  }
+  for (const ch of text) {
+    await p.keyboard.type(ch)
+    await pause(
+      rnd(45, 150) +
+        (ch === " " && Math.random() < 0.2 ? rnd(100, 350) : 0) +
+        (/[.,!?]/.test(ch) ? rnd(200, 600) : 0) +
+        (Math.random() < 0.03 ? rnd(500, 1300) : 0),
+    )
+  }
+}

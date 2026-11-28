@@ -1,0 +1,198 @@
+// The client: finds or starts the browser's server, sends one command, prints the answer, and exits with its code.
+import { spawn } from "node:child_process"
+import fs from "node:fs"
+import net from "node:net"
+import { fileURLToPath } from "node:url"
+import { ensureDirs, FRESH, logOf, near, noteOf, profileDir, profileNames, RUN, socketOf } from "./config.ts"
+import { pause } from "./human.ts"
+import type { Reply, Request } from "./server.ts"
+
+const CLI = fileURLToPath(new URL("./cli" + (import.meta.url.endsWith(".ts") ? ".ts" : ".js"), import.meta.url))
+
+/** Sends one request and waits for its reply. Rejects when no server listens. */
+export function ask(sock: string, req: Request, timeout = 0): Promise<Reply> {
+  return new Promise((ok, no) => {
+    const c = net.connect(sock)
+    let data = "",
+      sent = false
+    // Once the request is sent, a lost connection is not retried: the command may have run.
+    const lost = () => Object.assign(new Error("The browser stopped before it answered."), { code: "LOST" })
+    if (timeout) c.setTimeout(timeout, () => c.destroy(new Error("timeout")))
+    c.on("connect", () => {
+      sent = true
+      c.write(JSON.stringify(req) + "\n")
+    })
+    c.on("data", (d) => (data += d))
+    c.on("error", (e) => no(sent ? lost() : e))
+    c.on("end", () => {
+      try {
+        ok(JSON.parse(data))
+      } catch {
+        no(lost())
+      }
+    })
+  })
+}
+
+const listening = (sock: string) =>
+  new Promise<boolean>((ok) => {
+    const c = net.connect(sock)
+    c.on("connect", () => {
+      c.destroy()
+      ok(true)
+    })
+    c.on("error", () => ok(false))
+  })
+
+/** A note the server left for the next command: why it stopped, or why it would not start. */
+function readNote(profile: string): string {
+  try {
+    const note = fs.readFileSync(noteOf(profile), "utf8")
+    fs.rmSync(noteOf(profile), { force: true })
+    return note
+  } catch {
+    return ""
+  }
+}
+
+async function start(profile: string, show: boolean): Promise<string> {
+  const sock = socketOf(profile)
+  const log = fs.openSync(logOf(profile), "a", 0o600)
+  const child = spawn(process.execPath, [CLI, "__serve", profile, show ? "show" : ""], {
+    detached: true,
+    stdio: ["ignore", log, log],
+  })
+  child.unref()
+  fs.closeSync(log)
+  let exited = false
+  child.on("exit", () => (exited = true))
+  for (const end = Date.now() + 60000; Date.now() < end;) {
+    if (await listening(sock)) return ""
+    if (exited && !(await listening(sock))) {
+      // Another client's server may have won the start lock; give it a moment to listen.
+      await pause(500)
+      if (await listening(sock)) return ""
+      return readNote(profile) || `✗ The ${profile} browser did not start. Its log: ${logOf(profile)}`
+    }
+    await pause(150)
+  }
+  return `✗ The ${profile} browser did not start in 60 seconds. Its log: ${logOf(profile)}`
+}
+
+/** Profile names are folder names: letters, digits, dot, dash and underscore. */
+export const slug = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^[-.]+|-+$/g, "")
+
+export interface Run {
+  profile?: string
+  session: string
+  show: boolean
+  human: boolean
+  vault?: "rbw" | "bw"
+  args: string[]
+}
+
+export async function send(o: Run): Promise<Reply> {
+  ensureDirs()
+  let profile = o.profile
+  // signin with no profile: one profile per account, named after its vault item, made on first use.
+  if (!profile && o.args[0] === "signin" && o.args[1]) {
+    profile = slug(o.args[1])
+    if (!profile) return { code: 1, out: `✗ "${o.args[1]}" makes no profile name. Pass --profile.` }
+  }
+  profile ||= FRESH
+  if (profile !== FRESH) {
+    if (slug(profile) !== profile || profile === FRESH)
+      return { code: 1, out: `✗ "${profile}" is not a profile name: use lower-case letters, digits, dots and dashes.` }
+    // A profile that does not exist fails here at once, naming the near ones, unless signin is making it.
+    const names = profileNames()
+    if (!names.includes(profile) && o.args[0] !== "signin") {
+      const close = near(profile, names)
+      return {
+        code: 1,
+        out:
+          `✗ No profile named ${profile}.` +
+          (close.length ? ` Near: ${close.join(", ")}.` : names.length ? ` Profiles: ${names.join(", ")}.` : "") +
+          ` To make it: pagehand profiles add ${profile}`,
+      }
+    }
+  }
+  const sock = socketOf(profile)
+  const req: Request = {
+    session: o.session,
+    args: o.args,
+    cwd: process.cwd(),
+    human: o.human,
+    show: o.show,
+    vault: o.vault,
+    bwSession: process.env.BW_SESSION,
+  }
+  if (/^(close|done|stop)$/.test(o.args[0]) && !(await listening(sock)))
+    return { code: 0, out: `✓ Nothing was open on ${profile}.` }
+  let note = ""
+  for (let tries = 0; tries < 3; tries++) {
+    if (!(await listening(sock))) {
+      note = readNote(profile)
+      const failed = await start(profile, o.show)
+      if (failed) return { code: 1, out: (note ? note + "\n" : "") + failed }
+    }
+    try {
+      const r = await ask(sock, req)
+      return note ? { ...r, out: note + "\n" + r.out } : r
+    } catch (e: any) {
+      // The browser stopped between the check and the request (idle, say): start it again.
+      if (e.code === "LOST") {
+        const why = readNote(profile)
+        return { code: 1, out: [note, "✗ " + e.message, why].filter(Boolean).join("\n") }
+      }
+      if (!/ECONNREFUSED|ENOENT/.test(e.code || e.message)) throw e
+      await pause(500)
+    }
+  }
+  return { code: 1, out: `✗ Could not reach the ${profile} browser. Its log: ${logOf(profile)}` }
+}
+
+/** One line per running browser. */
+export async function status(): Promise<string> {
+  ensureDirs()
+  const socks = fs.readdirSync(RUN).filter((f) => f.endsWith(".sock"))
+  const lines: string[] = []
+  for (const f of socks) {
+    const profile = f.slice(0, -5)
+    try {
+      lines.push((await ask(socketOf(profile), { session: "", args: ["status"], cwd: "/" }, 5000)).out)
+    } catch {
+      fs.rmSync(socketOf(profile), { force: true })
+    }
+  }
+  return lines.join("\n") || "No browser is running."
+}
+
+export async function profiles(args: string[]): Promise<Reply> {
+  ensureDirs()
+  const [op, name] = args
+  if (op === "add" || op === "remove") {
+    if (!name || slug(name) !== name || name === FRESH)
+      return { code: 1, out: `✗ profiles ${op} <name>: lower-case letters, digits, dots and dashes.` }
+    if (op === "add") {
+      fs.mkdirSync(profileDir(name), { recursive: true, mode: 0o700 })
+      return {
+        code: 0,
+        out: `✓ Profile ${name} is ready. Sign it in: pagehand --profile ${name} signin "<vault item>"`,
+      }
+    }
+    if (!profileNames().includes(name)) return { code: 1, out: `✗ No profile named ${name}.` }
+    if (await listening(socketOf(name))) return { code: 1, out: `✗ ${name} is running. Close it first.` }
+    fs.rmSync(profileDir(name), { recursive: true, force: true })
+    return { code: 0, out: `✓ Removed profile ${name} and its sign-ins.` }
+  }
+  if (op) return { code: 1, out: "✗ profiles | profiles add <name> | profiles remove <name>" }
+  const names = profileNames()
+  if (!names.length) return { code: 0, out: "No profiles yet. Make one: pagehand profiles add <name>" }
+  const out: string[] = []
+  for (const n of names) out.push(n + ((await listening(socketOf(n))) ? "  (running)" : ""))
+  return { code: 0, out: out.join("\n") }
+}

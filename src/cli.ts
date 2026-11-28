@@ -1,0 +1,57 @@
+#!/usr/bin/env node
+// pagehand: the command. Reads the flags, then hands the command to the profile's server (see server.ts).
+import fs from "node:fs"
+import { profiles, send, status } from "./client.ts"
+import { HELP } from "./help.ts"
+import { serve } from "./server.ts"
+
+const VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version as string
+
+function fail(msg: string, code = 1): never {
+  process.stderr.write(msg + "\n")
+  process.exit(code)
+}
+
+async function main(argv: string[]) {
+  if (argv[0] === "__serve") return serve(argv[1], argv[2] === "show")
+  let profile: string | undefined,
+    session = process.env.PAGEHAND_SESSION || "default",
+    show = false,
+    human = false,
+    vault: "rbw" | "bw" | undefined
+  const args: string[] = []
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    // Flags come before the command; after it, everything is the command's own.
+    if (args.length) args.push(a)
+    else if (a === "--profile" || a === "-p") profile = argv[++i] || fail("--profile <name>")
+    else if (a === "--session" || a === "-s") session = argv[++i] || fail("--session <name>")
+    else if (a === "--vault") {
+      const v = argv[++i]
+      if (v !== "rbw" && v !== "bw") fail("--vault rbw|bw")
+      vault = v
+    } else if (a === "--show") show = true
+    else if (a === "--human") human = true
+    else if (a === "-h" || a === "--help") args.push("help")
+    else if (a === "-v" || a === "--version") args.push("version")
+    else if (a.startsWith("-")) fail(`Unknown flag: ${a}. Run pagehand help.`)
+    else args.push(a)
+  }
+  const cmd = args[0]
+  if (!cmd || cmd === "help") return void process.stdout.write(HELP)
+  if (cmd === "version") return void process.stdout.write(VERSION + "\n")
+  if (cmd === "status") return void process.stdout.write((await status()) + "\n")
+  if (cmd === "profiles") {
+    const r = await profiles(args.slice(1))
+    ;(r.code ? process.stderr : process.stdout).write(r.out + "\n")
+    process.exit(r.code)
+  }
+  if (!/^[\w.-]{1,64}$/.test(session)) fail("--session <name>: letters, digits, dots and dashes.")
+  // A script for eval can come on stdin, so it needs no quoting.
+  if (cmd === "eval" && args[1] === "--stdin") args.splice(1, args.length, fs.readFileSync(0, "utf8"))
+  const r = await send({ profile, session, show, human, vault, args })
+  if (r.out) (r.code === 0 || r.code === 5 ? process.stdout : process.stderr).write(r.out + "\n")
+  process.exit(r.code)
+}
+
+main(process.argv.slice(2)).catch((e) => fail("✗ " + (e?.message || e)))
