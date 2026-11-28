@@ -1,0 +1,248 @@
+// A fake local site for the tests: a form to snapshot, click and fill, pages that warn, a password and code sign-in,
+// and a password and passkey sign-in. The passkey is a throwaway P-256 key made at start, in Bitwarden's own form, and
+// each assertion is checked as a real site would: the signature, the challenge and origin, user present and verified,
+// backup-eligible and backed up, and a sign count of 0.
+import crypto from "node:crypto"
+import http from "node:http"
+import type { AddressInfo } from "node:net"
+
+export const USER = "tester",
+  PASSWORD = "Test-Password-9",
+  CODE = "123456"
+
+const page = (title: string, body: string) =>
+  `<!doctype html><html lang=en><title>${title}</title><body><h1>${title}</h1>${body}</body></html>`
+
+export interface Site {
+  url: string
+  state: { signedIn: boolean; coded: boolean; keyed: boolean; saved: boolean }
+  seen: string[]
+  /** The throwaway passkey's private key, to check it never comes out. */
+  keyValue: string
+  /** Vault items in bw's form, for the fake vault. */
+  items: any[]
+  close: () => Promise<void>
+}
+
+export async function site(): Promise<Site> {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" })
+  const keyValue = privateKey.export({ type: "pkcs8", format: "der" }).toString("base64url")
+  const guid = crypto.randomUUID(),
+    rawId = Buffer.from(guid.replace(/-/g, ""), "hex"),
+    userHandle = crypto.randomBytes(16).toString("base64url")
+  const state = { password: false, signedIn: false, coded: false, keyed: false, saved: false }
+  const seen: string[] = []
+  let challenge = ""
+
+  // The page's half of a passkey request: asks for the key, posts what the authenticator signed.
+  const ask = (then: string) => `<p id=st>waiting</p><script>
+const b = x => btoa(String.fromCharCode(...new Uint8Array(x))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+const u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function key() {
+  document.getElementById('st').textContent = 'asking';
+  try {
+    const c = await fetch('/pk/nonce').then(r => r.text());
+    const a = await navigator.credentials.get({ publicKey: { challenge: u(c), rpId: 'localhost', userVerification: 'preferred',
+      timeout: 60000, allowCredentials: [{ type: 'public-key', id: u('${rawId.toString("base64url")}') }] } });
+    const r = a.response;
+    const ok = await fetch('/pk/verify', { method: 'POST', body: JSON.stringify({ id: b(a.rawId), data: b(r.authenticatorData),
+      client: b(r.clientDataJSON), sig: b(r.signature) }) }).then(r => r.text());
+    document.getElementById('st').textContent = ok;
+    if (ok === 'ok') location.href = '${then}';
+  } catch (e) { document.getElementById('st').textContent = 'failed: ' + e.name; }
+}
+</script>`
+  const signForm = (action: string) =>
+    `<form method=post action="${action}"><label>Username <input name=username autocomplete=username></label>
+     <label>Password <input type=password name=password autocomplete=current-password></label><button>Sign in</button></form>`
+
+  const server = http.createServer((q, r) => {
+    const url = new URL(q.url || "/", "http://localhost")
+    const send = (code: number, html: string, head: Record<string, string> = {}) => {
+      r.writeHead(code, { "content-type": "text/html; charset=utf-8", ...head })
+      r.end(html)
+    }
+    let body = ""
+    q.on("data", (d) => (body += d))
+    q.on("end", () => {
+      const form = new URLSearchParams(body)
+      switch (url.pathname) {
+        case "/form":
+          return send(
+            200,
+            page(
+              "Form",
+              `<label>Name <input id=name></label> <button onclick="out.textContent = 'Hello, ' + document.getElementById('name').value">Greet</button>
+               <p id=out></p><a href="/form?next=1">Next</a>`,
+            ),
+          )
+        case "/fields":
+          return send(
+            200,
+            page(
+              "Fields",
+              `<label>Email <input name=email value="person@example.test"></label>
+               <label>Password <input type=password name=pw></label>
+               <label>Code <input name=otp autocomplete="one-time-code"></label>
+               <label>Short <input type=password name=short></label>
+               <label>Note <input name=note value="plain words"></label>
+               <iframe srcdoc="<label>Inner <input type=password value='Framed-Secret-77'></label>"></iframe>
+               <div id=host></div>
+               <script>host.attachShadow({ mode: 'open' }).innerHTML = "<label>Shadow <input type=password value='Shadow-Secret-55'></label>"</script>`,
+            ),
+          )
+        case "/429":
+          return send(429, page("Slow down", "<p>Please wait.</p>"))
+        case "/challenge":
+          return send(200, page("One moment", "<p>Checking your browser.</p>"))
+        case "/unusual":
+          return send(200, page("Account", "<p>We noticed unusual activity on your account.</p>"))
+        case "/article":
+          return send(
+            200,
+            page("An article", `<p>${"Servers that are busy often say to try again later. ".repeat(60)}</p>`),
+          )
+        // A password, then an authenticator code.
+        case "/login":
+          if (q.method === "POST") {
+            state.password = form.get("username") === USER && form.get("password") === PASSWORD
+            return send(303, "", { location: state.password ? "/otp" : "/login?bad=1" })
+          }
+          return send(
+            200,
+            page(
+              "Sign in",
+              (url.searchParams.get("bad") ? "<p role=alert>Wrong password.</p>" : "") + signForm("/login"),
+            ),
+          )
+        case "/otp":
+          if (q.method === "POST") {
+            state.coded = state.password && form.get("otp") === CODE
+            state.signedIn = state.coded
+            return send(303, "", { location: state.coded ? "/home" : "/otp" })
+          }
+          return send(
+            200,
+            page(
+              "Two-step",
+              `<form method=post><label>Code from your authenticator <input name=otp autocomplete=one-time-code inputmode=numeric></label><button>Verify</button></form>`,
+            ),
+          )
+        case "/home":
+          return send(
+            200,
+            page(state.signedIn ? "Welcome" : "Not signed in", state.signedIn ? `<p>Signed in as ${USER}.</p>` : ""),
+          )
+        // A password, then a passkey.
+        case "/pk/login":
+          if (q.method === "POST") {
+            state.password = form.get("username") === USER && form.get("password") === PASSWORD
+            return send(303, "", { location: state.password ? "/pk/2fa" : "/pk/login" })
+          }
+          return send(200, page("Sign in", signForm("/pk/login")))
+        case "/pk/2fa":
+          return send(
+            200,
+            page(
+              "Two-step",
+              "<p>Use your security key to finish signing in.</p>" + ask("/home") + "<script>key()</script>",
+            ),
+          )
+        case "/pk/settings":
+          return send(
+            200,
+            page(
+              "Settings",
+              "<p>Confirm with your key before this change.</p><button onclick=key()>Confirm with security key</button>" +
+                ask("/pk/saved"),
+            ),
+          )
+        case "/pk/saved":
+          state.saved = state.keyed
+          return send(200, page(state.saved ? "Saved" : "Not saved", ""))
+        case "/pk/nonce":
+          challenge = crypto.randomBytes(32).toString("base64url")
+          return send(200, challenge, { "content-type": "text/plain" })
+        case "/pk/verify":
+          try {
+            const a = JSON.parse(body),
+              data = Buffer.from(a.data, "base64url"),
+              client = Buffer.from(a.client, "base64url"),
+              cd = JSON.parse(client.toString())
+            const flags = data[32],
+              count = data.readUInt32BE(33)
+            const checks: Record<string, boolean> = {
+              id: a.id === rawId.toString("base64url"),
+              rp: data.subarray(0, 32).equals(crypto.createHash("sha256").update("localhost").digest()),
+              type: cd.type === "webauthn.get",
+              challenge: !!challenge && cd.challenge === challenge,
+              origin: cd.origin === `http://localhost:${(server.address() as AddressInfo).port}`,
+              up: !!(flags & 1),
+              uv: !!(flags & 4),
+              be: !!(flags & 8),
+              bs: !!(flags & 16),
+              count: count === 0,
+              sig: crypto.verify(
+                "sha256",
+                Buffer.concat([data, crypto.createHash("sha256").update(client).digest()]),
+                publicKey,
+                Buffer.from(a.sig, "base64url"),
+              ),
+            }
+            challenge = ""
+            const bad = Object.keys(checks).filter((k) => !checks[k])
+            seen.push(bad.length ? "bad: " + bad.join(",") : "good")
+            if (!bad.length) {
+              state.keyed = true
+              if (state.password) state.signedIn = true
+            }
+            return send(200, bad.length ? "bad: " + bad.join(",") : "ok", { "content-type": "text/plain" })
+          } catch (e: any) {
+            seen.push("error " + e.message)
+            return send(400, "error", { "content-type": "text/plain" })
+          }
+        default:
+          return send(404, page("Not found", ""))
+      }
+    })
+  })
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok))
+  const port = (server.address() as AddressInfo).port
+  const base = `http://localhost:${port}`
+  const cred = (counter: number) => ({
+    credentialId: guid,
+    keyType: "public-key",
+    keyAlgorithm: "ECDSA",
+    keyCurve: "P-256",
+    keyValue,
+    rpId: "localhost",
+    userHandle,
+    userName: USER,
+    counter: String(counter),
+    rpName: "Test",
+    discoverable: "false",
+  })
+  const item = (id: string, name: string, path: string, extra: Record<string, unknown>) => ({
+    id,
+    name,
+    type: 1,
+    login: { username: USER, password: PASSWORD, totp: null, uris: [{ uri: base + path }], ...extra },
+  })
+  const items = [
+    item("11111111-1111-4111-8111-111111111111", "Code site", "/login", { totp: "otpauth://totp/test?secret=ABC" }),
+    item("22222222-2222-4222-8222-222222222222", "Key site", "/pk/login", { fido2Credentials: [cred(0)] }),
+    item("33333333-3333-4333-8333-333333333333", "Counted site", "/pk/login", { fido2Credentials: [cred(5)] }),
+  ]
+  return {
+    url: base,
+    state,
+    seen,
+    keyValue,
+    items,
+    close: () =>
+      new Promise((ok) => {
+        server.closeAllConnections()
+        server.close(() => ok())
+      }),
+  }
+}

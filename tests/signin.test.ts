@@ -1,0 +1,91 @@
+// Vault sign-in on the fake site, with a fake vault on PATH: password and code through rbw, password and a throwaway
+// passkey through bw. No secret may come out in an answer or the log.
+import assert from "node:assert/strict"
+import fs from "node:fs"
+import path from "node:path"
+import { after, before, test } from "node:test"
+import { home, type Home } from "./helpers.ts"
+import { PASSWORD, site, type Site } from "./site.ts"
+
+let h: Home, s: Site
+before(async () => {
+  s = await site()
+  h = home()
+  h.vault(s.items)
+})
+after(async () => {
+  await h.end()
+  await s.close()
+})
+
+const secrets = () => [PASSWORD, "123456", s.keyValue, Buffer.from(s.keyValue, "base64url").toString("base64")]
+function clean(text: string) {
+  for (const x of secrets()) assert.ok(!text.includes(x), `a secret came out:\n${text}`)
+}
+
+test("a locked vault needs a person", async () => {
+  h.vault(s.items, true)
+  await h.run("profiles", "add", "code")
+  const r = await h.run("--profile", "code", "signin", "Code site", s.url + "/login")
+  assert.match(r.all, /needs a person: the vault is locked\. Run: rbw unlock/)
+  h.vault(s.items)
+})
+
+test("signin with rbw: password, then an authenticator code", async () => {
+  const r = await h.run("--profile", "code", "signin", "Code site", s.url + "/login")
+  assert.equal(r.code, 0, r.all)
+  assert.match(r.out, /✓ signed in: Code site on localhost/)
+  assert.ok(s.state.signedIn && s.state.coded)
+  assert.match((await h.run("--profile", "code", "get", "title")).out, /Welcome/)
+  clean(r.all)
+  await h.run("--profile", "code", "close")
+})
+
+test("signin with bw and a passkey; no --profile makes one named after the item", async () => {
+  s.state.signedIn = s.state.keyed = false
+  const r = await h.run("--vault", "bw", "signin", "Key site", s.url + "/pk/login")
+  assert.equal(r.code, 0, r.all)
+  assert.match(r.out, /✓ signed in: Key site/)
+  assert.deepEqual(s.seen, ["good"], "the site checked the assertion")
+  assert.ok(s.state.signedIn)
+  assert.match((await h.run("profiles")).out, /^key-site {2}\(running\)$/m)
+  clean(r.all)
+})
+
+test("passkey: lent for one request, then taken back", async () => {
+  const P = ["--vault", "bw", "--profile", "key-site"]
+  await h.run(...P, "open", s.url + "/pk/settings")
+  const r = await h.run(...P, "passkey", "Key site", "text=Confirm with security key")
+  assert.equal(r.code, 0, r.all)
+  assert.match(r.out, /✓ passkey used: Key site/)
+  assert.ok(s.state.saved)
+  assert.deepEqual(s.seen, ["good", "good"])
+  // The key is gone afterwards: a new request finds no authenticator.
+  await h.run(...P, "open", s.url + "/pk/settings")
+  await h.run(...P, "click", "text=Confirm with security key")
+  await h.run(...P, "wait", "1500")
+  assert.match((await h.run(...P, "get", "text", "#st")).out, /failed|asking/)
+  assert.deepEqual(s.seen, ["good", "good"])
+  clean(r.all)
+})
+
+test("a passkey whose vault keeps a counter is refused", async () => {
+  const P = ["--vault", "bw", "--profile", "key-site"]
+  await h.run(...P, "open", s.url + "/pk/settings")
+  const r = await h.run(...P, "passkey", "Counted site")
+  assert.equal(r.code, 0)
+  assert.match(r.out, /keeps a sign count/)
+  await h.run(...P, "close")
+})
+
+test("an unknown profile fails at once, naming near ones", async () => {
+  const r = await h.run("--profile", "key-sites", "open", s.url)
+  assert.equal(r.code, 1)
+  assert.match(r.err, /No profile named key-sites\. Near: key-site/)
+})
+
+test("no secret reached the logs", () => {
+  const run = path.join(h.dir, "run")
+  for (const f of fs.readdirSync(run).filter((f) => f.endsWith(".log")))
+    clean(fs.readFileSync(path.join(run, f), "utf8"))
+})

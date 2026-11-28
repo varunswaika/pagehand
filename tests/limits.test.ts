@@ -1,0 +1,98 @@
+// One driver per profile, with a waiting line; idle stop; the memory limit.
+import assert from "node:assert/strict"
+import fs from "node:fs"
+import path from "node:path"
+import { after, before, test } from "node:test"
+import { alive, home, type Home } from "./helpers.ts"
+import { site, type Site } from "./site.ts"
+
+let s: Site
+before(async () => {
+  s = await site()
+})
+after(() => s.close())
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+async function stopped(h: Home, profile: string, ms = 20000) {
+  const lock = path.join(h.dir, "run", profile + ".lock")
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) {
+    if (!fs.existsSync(lock)) return true
+    const pid = Number(fs.readFileSync(lock, "utf8"))
+    if (pid && !alive(pid)) return true
+  }
+  return false
+}
+
+test("a profile has one driver; the next waits in line, and a third gives up", async () => {
+  const h = home({ waitSeconds: 4 })
+  try {
+    await h.run("profiles", "add", "shared")
+    const P = ["--profile", "shared"]
+    assert.equal((await h.run(...P, "--session", "a", "open", s.url + "/form")).code, 0)
+    const b = h.run(...P, "--session", "b", "get", "url")
+    await sleep(1000)
+    assert.match((await h.run(...P, "status")).out, /driven by a .*waiting: b/)
+    assert.equal((await h.run(...P, "--session", "a", "close")).code, 0)
+    const got = await b
+    assert.equal(got.code, 0, got.all)
+    assert.match(got.out, /Waited \d+ s for a to close shared/)
+    assert.match(got.out, /about:blank/, "the next holder starts on an empty tab")
+    const c = await h.run(...P, "--session", "c", "open", s.url + "/form")
+    assert.equal(c.code, 3, c.all)
+    assert.match(c.err, /b is driving shared, and c waited 4 s in line/)
+    const notHeld = await h.run(...P, "--session", "c", "close")
+    assert.match(notHeld.out, /c held nothing/)
+  } finally {
+    await h.end()
+  }
+})
+
+test("a holder with no command while someone waits loses its turn", async () => {
+  const h = home({ waitSeconds: 20, abandonMinutes: 0.05 })
+  try {
+    await h.run("profiles", "add", "shared")
+    const P = ["--profile", "shared"]
+    await h.run(...P, "--session", "a", "open", s.url + "/form")
+    const b = await h.run(...P, "--session", "b", "get", "url")
+    assert.equal(b.code, 0, b.all)
+    assert.match(b.out, /Waited \d+ s for a/)
+    // Now a waits, and b walks away.
+    const back = await h.run(...P, "--session", "a", "get", "url")
+    assert.equal(back.code, 0, back.all)
+    assert.match(back.out, /Your turn on shared ended after 0.05 idle minutes, because b was waiting/)
+  } finally {
+    await h.end()
+  }
+})
+
+test("an idle browser stops, and its profile keeps its cookies", async () => {
+  const h = home({ idleMinutes: 0.03 }, { PAGEHAND_SWEEP_MS: "300" })
+  try {
+    await h.run("profiles", "add", "keep")
+    const P = ["--profile", "keep"]
+    await h.run(...P, "open", s.url + "/form")
+    await h.run(...P, "eval", "document.cookie = 'kept=yes; max-age=3600'")
+    assert.ok(await stopped(h, "keep"), "the browser stopped by itself")
+    assert.match((await h.run("status")).out, /No browser is running/)
+    await h.run(...P, "open", s.url + "/form")
+    assert.match((await h.run(...P, "eval", "document.cookie")).out, /kept=yes/)
+  } finally {
+    await h.end()
+  }
+})
+
+test("a browser over its memory limit is stopped, and the next command says why", async () => {
+  const h = home({ memoryMB: 1 }, { PAGEHAND_WATCH_MS: "300" })
+  try {
+    await h.run("open", s.url + "/form")
+    assert.ok(await stopped(h, "fresh"), "the watchdog stopped it")
+    fs.writeFileSync(
+      path.join(h.dir, "config.json"),
+      JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(h.dir, "config.json"), "utf8")), memoryMB: 100000 }),
+    )
+    const r = await h.run("get", "url")
+    assert.match(r.all, /over its limit of 1 MB/)
+  } finally {
+    await h.end()
+  }
+})

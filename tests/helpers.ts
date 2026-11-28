@@ -1,0 +1,105 @@
+// A pagehand of its own for each test file: its own PAGEHAND_HOME in the temp folder, so no real profile or browser is
+// touched, and a fake vault on PATH when a test needs one.
+import { spawn } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { chromium } from "patchright"
+
+const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
+const FAKE = fileURLToPath(new URL("./fake-vault.ts", import.meta.url))
+
+/** The Chromium patchright installed, else PAGEHAND_CHROMIUM, else the system's. */
+function browserPath(): string | undefined {
+  if (fs.existsSync(chromium.executablePath())) return undefined
+  for (const p of [process.env.PAGEHAND_CHROMIUM, "/usr/bin/chromium", "/usr/bin/chromium-browser"])
+    if (p && fs.existsSync(p)) return p
+  return undefined
+}
+
+export interface Ran {
+  code: number
+  out: string
+  err: string
+  /** stdout and stderr together. */
+  all: string
+}
+
+export interface Home {
+  dir: string
+  run: (...args: string[]) => Promise<Ran>
+  /** Sets the fake vault's items, and whether it is locked. */
+  vault: (items: any[], locked?: boolean) => void
+  end: () => Promise<void>
+}
+
+export function home(config: Record<string, unknown> = {}, env: Record<string, string> = {}): Home {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ph-"))
+  const exe = browserPath()
+  fs.writeFileSync(
+    path.join(dir, "config.json"),
+    JSON.stringify({ ...(exe ? { executablePath: exe } : {}), ...config }),
+  )
+  const bin = path.join(dir, "bin")
+  fs.mkdirSync(bin)
+  for (const name of ["bw", "rbw"])
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" ${name} "$@"\n`, {
+      mode: 0o755,
+    })
+  const vaultFile = path.join(dir, "vault.json")
+  const full: NodeJS.ProcessEnv = {
+    ...process.env,
+    PAGEHAND_HOME: dir,
+    PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+    FAKE_VAULT: vaultFile,
+    ...env,
+  }
+  delete full.BW_SESSION
+  delete full.PAGEHAND_SESSION
+  const run = (...args: string[]) =>
+    new Promise<Ran>((ok) => {
+      const c = spawn(process.execPath, [CLI, ...args], { env: full, cwd: dir })
+      let out = "",
+        err = "",
+        all = ""
+      c.stdout.on("data", (d) => ((out += d), (all += d)))
+      c.stderr.on("data", (d) => ((err += d), (all += d)))
+      c.on("close", (code) => ok({ code: code ?? 1, out, err, all }))
+    })
+  return {
+    dir,
+    run,
+    vault: (items, locked = false) => fs.writeFileSync(vaultFile, JSON.stringify({ items, locked }), { mode: 0o600 }),
+    async end() {
+      // Each server holds its pid in its start lock. SIGTERM stops its browser.
+      const runDir = path.join(dir, "run")
+      const pids = fs.existsSync(runDir)
+        ? fs
+            .readdirSync(runDir)
+            .filter((f) => f.endsWith(".lock"))
+            .map((f) => Number(fs.readFileSync(path.join(runDir, f), "utf8")))
+        : []
+      for (const pid of pids) {
+        try {
+          process.kill(pid, "SIGTERM")
+        } catch {
+          /* gone */
+        }
+      }
+      for (const end = Date.now() + 15000; Date.now() < end && pids.some(alive);)
+        await new Promise((r) => setTimeout(r, 200))
+      for (const pid of pids.filter(alive)) process.kill(pid, "SIGKILL")
+      fs.rmSync(dir, { recursive: true, force: true })
+    },
+  }
+}
+
+export function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}

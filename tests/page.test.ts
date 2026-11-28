@@ -1,0 +1,115 @@
+// Page commands on the fake site: snapshot, click and fill by @ref, masking, and warnings that stop a session.
+import assert from "node:assert/strict"
+import { after, before, test } from "node:test"
+import { home, type Home } from "./helpers.ts"
+import { site, type Site } from "./site.ts"
+
+let h: Home, s: Site
+before(async () => {
+  s = await site()
+  h = home()
+})
+after(async () => {
+  await h.end()
+  await s.close()
+})
+
+const refOf = (snap: string, line: RegExp) => {
+  const m = snap
+    .split("\n")
+    .find((l) => line.test(l))
+    ?.match(/\[ref=(e\d+)\]/)
+  assert.ok(m, `no ${line} in:\n${snap}`)
+  return "@" + m[1]
+}
+
+test("open, snapshot -i, fill and click by ref, read text", async () => {
+  const opened = await h.run("open", s.url + "/form")
+  assert.equal(opened.code, 0, opened.all)
+  assert.match(opened.out, /^✓ Form/)
+  const snap = await h.run("snapshot", "-i")
+  assert.equal(snap.code, 0, snap.all)
+  assert.equal(snap.out.split("\n").filter(Boolean).length, 3, snap.out)
+  assert.equal((await h.run("fill", refOf(snap.out, /textbox "Name"/), "Ada")).code, 0)
+  assert.equal((await h.run("click", refOf(snap.out, /button "Greet"/))).code, 0)
+  assert.equal((await h.run("get", "text", "#out")).out.trim(), "Hello, Ada")
+  const stale = await h.run("click", "@e99")
+  assert.equal(stale.code, 1)
+  assert.match(stale.err, /Unknown ref: e99/)
+  const shot = await h.run("screenshot", "form.png")
+  assert.match(shot.out, /Screenshot saved to .*form\.png/)
+})
+
+test("--human types and clicks at a person's pace", async () => {
+  await h.run("--session", "slow", "open", s.url + "/form")
+  assert.equal((await h.run("--session", "slow", "--human", "fill", "#name", "Bo")).code, 0)
+  assert.equal((await h.run("--session", "slow", "--human", "click", "text=Greet")).code, 0)
+  assert.equal((await h.run("--session", "slow", "get", "text", "#out")).out.trim(), "Hello, Bo")
+  await h.run("--session", "slow", "close")
+})
+
+test("sessions on the fresh browser have their own tabs", async () => {
+  await h.run("--session", "other", "open", s.url + "/home")
+  assert.match((await h.run("--session", "other", "get", "title")).out, /Not signed in/)
+  assert.match((await h.run("get", "title")).out, /Form/)
+  await h.run("--session", "other", "close")
+})
+
+test("password and code fields read •••• in every answer", async () => {
+  const S = "--session",
+    m = "mask"
+  assert.equal((await h.run(S, m, "open", s.url + "/fields")).code, 0)
+  await h.run(S, m, "fill", "input[name=pw]", "Typed-Secret-1!")
+  await h.run(S, m, "fill", "input[name=otp]", "482913")
+  await h.run(S, m, "fill", "input[name=short]", "ab")
+  const said = [
+    await h.run(S, m, "snapshot"),
+    await h.run(S, m, "get", "text", "body"),
+    await h.run(S, m, "eval", "document.querySelector('input[name=pw]').value"),
+    await h.run(S, m, "eval", "JSON.stringify([...document.querySelectorAll('input')].map((e) => e.value))"),
+    await h.run(S, m, "eval", "document.querySelector('iframe').contentDocument.querySelector('input').value"),
+    await h.run(S, m, "eval", "host.shadowRoot.querySelector('input').value"),
+    await h.run(S, m, "eval", "(() => { throw new Error('saw ' + document.querySelector('input[name=pw]').value) })()"),
+  ]
+    .map((r) => r.all)
+    .join("\n")
+  for (const secret of ["Typed-Secret-1!", "482913", "Framed-Secret-77", "Shadow-Secret-55", '"ab"'])
+    assert.ok(!said.includes(secret), `${secret} came out:\n${said}`)
+  assert.match(said, /Password" [^\n]*: ••••/)
+  assert.match(said, /Short" [^\n]*: ••••/)
+  assert.ok(said.includes("person@example.test") && said.includes("plain words"), "plain fields read as they are")
+  await h.run(S, m, "close")
+})
+
+for (const [path, what] of [
+  ["/429", /HTTP 429/],
+  ["/challenge", /a check page/],
+  ["/unusual", /unusual activity/],
+] as const)
+  test(`a warning stops the session: ${path}`, async () => {
+    const S = ["--session", "warn" + path.slice(1)]
+    const r = await h.run(...S, "open", s.url + path)
+    assert.equal(r.code, 5, r.all)
+    assert.match(r.out, /⚠/)
+    assert.match(r.out, what)
+    const act = await h.run(...S, "click", "h1")
+    assert.equal(act.code, 5)
+    assert.match(act.out, /Stopped/)
+    assert.equal((await h.run(...S, "get", "url")).code, 0, "reading still works")
+    assert.equal((await h.run(...S, "close")).code, 0)
+    assert.equal((await h.run(...S, "open", s.url + "/form")).code, 0, "after close, a new session starts clean")
+    await h.run(...S, "close")
+  })
+
+test("warning words in a long article are not a warning", async () => {
+  const r = await h.run("--session", "read", "open", s.url + "/article")
+  assert.equal(r.code, 0, r.all)
+  await h.run("--session", "read", "close")
+})
+
+test("status lists the browser; close stops it", async () => {
+  assert.match((await h.run("status")).out, /^fresh: \d+ MB, sessions default/)
+  const r = await h.run("close")
+  assert.match(r.out, /stopped the fresh browser/)
+  assert.match((await h.run("status")).out, /No browser is running/)
+})
