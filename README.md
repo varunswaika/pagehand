@@ -2,7 +2,7 @@
 
 A browser command for AI agents and scripts: one command drives a real Chromium, keeps signed-in profiles, and signs in from your vault without the agent ever seeing the secret.
 
-<img src="https://raw.githubusercontent.com/varunswaika/pagehand/main/docs/demo.png" alt="A terminal: pagehand opens a page, lists its controls as @refs, fills a box and clicks a button by ref" width="100%">
+<img src="https://raw.githubusercontent.com/varunswaika/pagehand/main/docs/demo.png" alt="A terminal: pagehand opens a page, lists its controls as refs, fills a box and clicks a button by ref, then stops at an HTTP 429" width="100%">
 
 - **One command.** `pagehand open`, `snapshot -i`, `click @e3`, `fill @e2 text`, `screenshot`. The first call starts the browser; later calls are quick, because a small server per profile keeps it open.
 - **Snapshots with refs.** `snapshot -i` lists what you can act on, one line each, with a ref to click or fill.
@@ -27,8 +27,8 @@ npx patchright install chromium
 ```sh
 pagehand open example.com
 pagehand snapshot -i
-# - link "Learn more" [ref=e6]
-pagehand click @e6
+# - link "Learn more" [ref=e13] /url: https://iana.org/help/example-domains
+pagehand click @e13
 pagehand get title
 pagehand screenshot page.png
 pagehand close

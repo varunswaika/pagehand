@@ -49,7 +49,7 @@ test("--human types and clicks at a person's pace", async () => {
 })
 
 test("sessions on the fresh browser have their own tabs", async () => {
-  await h.run("--session", "other", "open", s.url + "/home")
+  await h.run("--session", "other", "open", s.url.replace("http://", "") + "/home") // a bare address on this machine gets http
   assert.match((await h.run("--session", "other", "get", "title")).out, /Not signed in/)
   assert.match((await h.run("get", "title")).out, /Form/)
   await h.run("--session", "other", "close")

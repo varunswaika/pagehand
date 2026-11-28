@@ -374,7 +374,11 @@ export async function serve(profile: string, show: boolean): Promise<void> {
     return p.locator(sel).first()
   }
 
-  const address = (u: string) => (/^[a-z]+:/.test(u) ? u : "https://" + u)
+  // A bare address gets https, or http for this machine.
+  const address = (u: string) =>
+    /^(about|data|file|blob|javascript):|^[a-z][a-z0-9+.-]*:\/\//i.test(u)
+      ? u
+      : (/^(localhost|127\.|\[::1\])/.test(u) ? "http://" : "https://") + u
   async function go(s: Session, p: Page, url: string) {
     if (!url) throw new Error("open <url>")
     await p.goto(address(url), { waitUntil: "domcontentloaded", timeout: 30000 })
