@@ -91,6 +91,8 @@ async function key() {
                <script>host.attachShadow({ mode: 'open' }).innerHTML = "<label>Shadow <input type=password value='Shadow-Secret-55'></label>"</script>`,
             ),
           )
+        case "/cookie":
+          return send(200, page("Cookie", ""), { "set-cookie": "kept=yes; Max-Age=3600; Path=/" })
         case "/429":
           return send(429, page("Slow down", "<p>Please wait.</p>"))
         case "/challenge":

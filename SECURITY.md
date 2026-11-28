@@ -17,8 +17,8 @@ The rule: a vault secret never leaves the driver. The driver is the per-profile 
 
 ## What this does not protect against
 
-The masking is a guard against accidents: a snapshot, a text read or an error that would otherwise quote a field. It is not a sandbox. Anyone who can run commands as your user can read your profiles' cookies, and an agent that can run `eval` can run any script in the page, including one that sends a field's value elsewhere before it is masked. Give agents only the profiles they need, and keep vault items for accounts you would trust them with.
+The masking is a guard against accidents: a snapshot, a text read or an error that would otherwise quote a field. It is not a sandbox. Anyone who can run commands as your user can read your profiles' cookies, and an agent that can run `eval` can run any script in the page, including one that sends a field's value elsewhere before it is masked. And pagehand cannot stop an agent from asking the vault itself: if it runs as your user while `rbw` is unlocked or `BW_SESSION` is set, it can run `rbw get` or `bw get` directly. To keep secrets from an agent, run it as another user, or in a sandbox that cannot reach your vault agent or see `BW_SESSION`, and give it only the pagehand command. Give agents only the profiles they need.
 
 ## Scope
 
-pagehand does not solve captchas or hide that it is automated. It stops at a 429, a challenge page or a warning, and reports it. Reports asking for evasion features are out of scope.
+pagehand adds no captcha solving or bot-detection evasion of its own. It stops at a 429, a challenge page or a warning, and reports it. Requests for evasion features are out of scope.

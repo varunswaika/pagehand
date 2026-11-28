@@ -428,7 +428,10 @@ export async function serve(profile: string, show: boolean): Promise<void> {
       let r: Reply = { code: 0, out: await Promise.race([command(s, req), late]) }
       clearTimeout(timer)
       if (!s.halted && s.current && !s.current.isClosed()) {
-        const seen = warning(await look(s.current, status.get(s.current)))
+        // The last navigation's status counts only while the tab is still at that address.
+        const nav = status.get(s.current)
+        const here = nav && nav.url.split("#")[0] === s.current.url().split("#")[0] ? nav : undefined
+        const seen = warning(await look(s.current, here))
         if (seen) {
           s.halted = `${siteOf(s.current.url())} showed "${seen}"`
           log(`${s.name} ${a[0]}: ${s.halted}`)

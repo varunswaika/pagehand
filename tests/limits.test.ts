@@ -47,6 +47,23 @@ test("a profile has one driver; the next waits in line, and a third gives up", a
   }
 })
 
+test("a warning on one holder's page does not stop the next holder", async () => {
+  const h = home({ waitSeconds: 20 })
+  try {
+    await h.run("profiles", "add", "shared")
+    const P = ["--profile", "shared"]
+    assert.equal((await h.run(...P, "--session", "a", "open", s.url + "/429")).code, 5)
+    const b = h.run(...P, "--session", "b", "get", "url")
+    await sleep(1000)
+    await h.run(...P, "--session", "a", "close")
+    const got = await b
+    assert.equal(got.code, 0, got.all)
+    assert.match(got.out, /about:blank/)
+  } finally {
+    await h.end()
+  }
+})
+
 test("a holder with no command while someone waits loses its turn", async () => {
   const h = home({ waitSeconds: 20, abandonMinutes: 0.05 })
   try {
@@ -66,12 +83,11 @@ test("a holder with no command while someone waits loses its turn", async () => 
 })
 
 test("an idle browser stops, and its profile keeps its cookies", async () => {
-  const h = home({ idleMinutes: 0.03 }, { PAGEHAND_SWEEP_MS: "300" })
+  const h = home({ idleMinutes: 0.05 }, { PAGEHAND_SWEEP_MS: "300" })
   try {
     await h.run("profiles", "add", "keep")
     const P = ["--profile", "keep"]
-    await h.run(...P, "open", s.url + "/form")
-    await h.run(...P, "eval", "document.cookie = 'kept=yes; max-age=3600'")
+    assert.equal((await h.run(...P, "open", s.url + "/cookie")).code, 0)
     assert.ok(await stopped(h, "keep"), "the browser stopped by itself")
     assert.match((await h.run("status")).out, /No browser is running/)
     await h.run(...P, "open", s.url + "/form")

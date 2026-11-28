@@ -56,6 +56,8 @@ pagehand reads sign-ins from Bitwarden through [rbw](https://github.com/doy/rbw)
 
 pagehand fills the username and password, then the authenticator code if the item has a TOTP key, or its passkey if the site asks for one. Passkeys need `bw`, since `rbw` cannot read them. When a step needs a person (an SMS, a push approval, an emailed code, a security question or a captcha), it stops and says so.
 
+The agent only ever names the item; [SECURITY.md](SECURITY.md) says what that does and does not protect.
+
 `passkey "Mail"` lends the item's passkey to a page for one request, such as a site that asks you to confirm before a settings change.
 
 ## Settings
@@ -80,7 +82,7 @@ Profiles live in `$XDG_DATA_HOME/pagehand/profiles`. Exit codes: 0 done, 1 faile
 ## What it won't do
 
 - No captcha solving. A captcha stops the session and is reported.
-- No bot-detection evasion: no fingerprint masking or spoofing. It drives a stock Chromium through [patchright](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright).
+- No evasion code of its own: no fingerprint masking or spoofing. It drives Chromium through [patchright](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright), a patched Playwright that does not flag the page as automated (`navigator.webdriver` reads false).
 - Use it on your own accounts only, and within each site's terms.
 
 ## Build and test
