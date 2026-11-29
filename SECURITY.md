@@ -21,4 +21,4 @@ The masking is a guard against accidents: a snapshot, a text read or an error th
 
 ## Scope
 
-pagehand adds no captcha solving or bot-detection evasion of its own. It stops at a 429, a challenge page or a warning, and reports it. Requests for evasion features are out of scope.
+pagehand does no captcha solving or bot-detection evasion. It drives a stock Chromium through Playwright. It stops at a 429, a challenge page or a warning, and reports it. Requests for evasion features are out of scope.

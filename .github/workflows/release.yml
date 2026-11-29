@@ -18,6 +18,6 @@ jobs:
         run: test "${GITHUB_REF_NAME#v}" = "$(node -p 'require("./package.json").version')"
       - run: npm install -g npm@^11.5.1
       - run: npm ci
-      - run: npx patchright install --with-deps chromium
+      - run: npx playwright install --with-deps chromium
       - run: make check
       - run: npm publish

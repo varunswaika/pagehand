@@ -2,7 +2,7 @@
 // onto the page by keyboard, and nowhere else: not argv, not the log, not the clipboard, and every error is scrubbed
 // of them. It stops, and says so, at anything that needs a person: an SMS, a push, an emailed code, a security
 // question, a passkey the item lacks, or a captcha.
-import type { Locator, Page } from "patchright"
+import type { Locator, Page } from "playwright"
 import { hide } from "./mask.ts"
 import { keys, pause, press, rnd, type Pointer } from "./human.ts"
 import { attach, detach, lend, type WebAuthn } from "./passkey.ts"

@@ -2,7 +2,7 @@
 // words in the title, a dialog or alert, or a page so short it is only the warning. Words in a long page are not read,
 // so an article that quotes "try again later" is not a warning. pagehand never tries to get past one: it stops the
 // session and says what it saw, so a person can decide.
-import type { Page } from "patchright"
+import type { Page } from "playwright"
 
 export const WARN =
   /try again later|unusual activity|suspicious activity|action blocked|blocked by network security|we restrict certain activity|too many requests|rate limit(ed)?\b|temporarily (blocked|restricted|locked)|verify (that )?(you'?re|you are|you’re) (a )?human|are you a robot|not a robot|complete the security check|automated (behaviou?r|activity|queries)|confirm (it'?s|it’s|that it'?s) you/i

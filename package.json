@@ -1,6 +1,6 @@
 {
   "name": "pagehand",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A browser command for AI agents and scripts: signed-in profiles, @ref snapshots, and vault sign-in where the agent never sees the secret.",
   "license": "MIT",
   "author": "Varun Agarwal",
@@ -40,9 +40,6 @@
   "engines": {
     "node": ">=22.18"
   },
-  "dependencies": {
-    "patchright": "1.64.3"
-  },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.19.4",
@@ -51,5 +48,8 @@
     "prettier": "^3.10.1",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0"
+  },
+  "dependencies": {
+    "playwright": "1.65.1"
   }
 }

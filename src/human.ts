@@ -1,7 +1,7 @@
 // --human: a person's pace, for sites you would rather not hammer. The mouse travels to a thing in a slight curve, the
 // page scrolls to it by the wheel, a beat passes before a click, keys go one at a time at an uneven pace, and a page
 // that loads is looked at for a moment. Without --human, commands run at full speed.
-import type { Locator, Page } from "patchright"
+import type { Locator, Page } from "playwright"
 
 export const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 export const rnd = (a: number, b: number) => a + Math.random() * (b - a)

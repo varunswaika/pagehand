@@ -8,13 +8,13 @@ You need Node 22.18 or later. Node runs the TypeScript sources directly, so ther
 
 ```sh
 npm install
-npx patchright install chromium
+npx playwright install chromium
 npm test
 ```
 
 Run `make check` before you push: types, ESLint, Prettier, tests and the build. `npm run format` fixes the formatting.
 
-The tests start real browsers, one test file at a time. Each file gets its own `PAGEHAND_HOME` in the temp folder, so your profiles are never touched. Set `PAGEHAND_CHROMIUM` to a Chromium binary if you would rather not download patchright's.
+The tests start real browsers, one test file at a time. Each file gets its own `PAGEHAND_HOME` in the temp folder, so your profiles are never touched. Set `PAGEHAND_CHROMIUM` to a Chromium binary if you would rather not download Playwright's.
 
 ## Layout
 

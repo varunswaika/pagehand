@@ -4,7 +4,7 @@
 // The forms are Bitwarden's own: a credentialId is a GUID whose 16 bytes, in the order written, are the id the site
 // holds, or "b64." and the id in base64url; keyValue is a PKCS#8 P-256 key in base64url. Bitwarden's passkeys are
 // synced, so they are backup-eligible and backed up, and a counter of 0 stays 0, which CDP's signCount -1 gives.
-import type { CDPSession, Locator, Page } from "patchright"
+import type { CDPSession, Locator, Page } from "playwright"
 import { pause, press, type Pointer } from "./human.ts"
 import type { Item, Passkey, Vault } from "./vault.ts"
 

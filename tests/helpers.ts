@@ -5,12 +5,12 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { chromium } from "patchright"
+import { chromium } from "playwright"
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
 const FAKE = fileURLToPath(new URL("./fake-vault.ts", import.meta.url))
 
-/** The Chromium patchright installed, else PAGEHAND_CHROMIUM, else the system's. */
+/** The Chromium Playwright installed, else PAGEHAND_CHROMIUM, else the system's. */
 function browserPath(): string | undefined {
   if (fs.existsSync(chromium.executablePath())) return undefined
   for (const p of [process.env.PAGEHAND_CHROMIUM, "/usr/bin/chromium", "/usr/bin/chromium-browser"])

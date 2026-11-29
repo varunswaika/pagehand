@@ -22,7 +22,7 @@ export interface Config {
   abandonMinutes: number
   /** How long one command may take. */
   deadlineSeconds: number
-  /** A Chromium or Chrome to use instead of the one patchright installs. */
+  /** A Chromium or Chrome to use instead of the one Playwright installs. */
   executablePath?: string
 }
 

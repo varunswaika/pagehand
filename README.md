@@ -16,7 +16,7 @@ You need Node 22.18 or newer, on Linux or macOS.
 
 ```sh
 npm i -g pagehand
-npx patchright install chromium
+npx playwright install chromium
 ```
 
 ## Quick start
@@ -47,13 +47,13 @@ Settings go in `$XDG_CONFIG_HOME/pagehand/config.json`, all optional: `vault`, `
 ## What it won't do
 
 - No captcha solving. A captcha stops the session and is reported.
-- No evasion code of its own: no fingerprint masking or spoofing. It drives Chromium through [patchright](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright), a patched Playwright that does not flag the page as automated (`navigator.webdriver` reads false).
+- No bot-detection evasion: no fingerprint masking or spoofing. It drives a stock Chromium through [Playwright](https://playwright.dev), and pages can tell it is automated.
 - Use it on your own accounts only, and within each site's terms.
 
 ## Build and test
 
 ```sh
-npm install && npx patchright install chromium
+npm install && npx playwright install chromium
 make check      # types, lint, tests and the build
 ```
 
