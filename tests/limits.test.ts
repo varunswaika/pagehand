@@ -90,7 +90,10 @@ test("an idle browser stops, and its profile keeps its cookies", async () => {
     assert.equal((await h.run(...P, "open", s.url + "/cookie")).code, 0)
     assert.ok(await stopped(h, "keep"), "the browser stopped by itself")
     assert.match((await h.run("status")).out, /No browser is running/)
-    await h.run(...P, "open", s.url + "/form")
+    // The next start must not stop by itself between open and eval, however slow the machine.
+    const file = path.join(h.dir, "config.json")
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), idleMinutes: 10 }))
+    assert.equal((await h.run(...P, "open", s.url + "/form")).code, 0)
     assert.match((await h.run(...P, "eval", "document.cookie")).out, /kept=yes/)
   } finally {
     await h.end()
