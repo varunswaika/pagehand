@@ -18,9 +18,11 @@ export interface Config {
   memoryMB: number
   /** How many sessions the fresh browser holds at once. */
   sessions: number
-  /** How long a session waits for a profile, or for a seat, before it gives up. */
+  /** One session drives a profile at a time, and the rest wait in line. Off: each session on a profile has its own window. */
+  oneDriver: boolean
+  /** How long a session waits for a profile, a seat or another's sign-in on the same site, before it gives up. */
   waitSeconds: number
-  /** A holder with no command for this long, while someone waits, loses its turn. */
+  /** With oneDriver, a holder with no command for this long, while someone waits, loses its turn. */
   abandonMinutes: number
   /** How long one command may take. */
   deadlineSeconds: number
@@ -33,6 +35,7 @@ export const DEFAULTS: Config = {
   idleMinutes: 10,
   memoryMB: 3072,
   sessions: 12,
+  oneDriver: false,
   waitSeconds: 90,
   abandonMinutes: 3,
   deadlineSeconds: 60,

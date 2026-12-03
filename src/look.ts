@@ -302,7 +302,7 @@ export async function receipt(
     (s.refPage === p && doc0 && s.refDoc === doc0 && s.after) ||
     (await Promise.race([snap(s, p).then((r) => r.lines), pause(5000).then(() => null)]).catch(() => null))
   const url0 = p.url(),
-    pages0 = new Set(s.context.pages()),
+    pages0 = new Set(s.pages()),
     since = Date.now(),
     loads: string[] = []
   const onDownload = (d: { suggestedFilename: () => string }) => loads.push(d.suggestedFilename())
@@ -319,7 +319,7 @@ export async function receipt(
     let head = say()
     const lines: string[] = [],
       doc = await docOf(p)
-    for (const q of s.context.pages())
+    for (const q of s.pages())
       if (!pages0.has(q)) lines.push(`→ new tab ${s.tab(q)}: ${q.url()} (tab ${s.tab(q)} goes to it)`)
     for (const d of loads) lines.push(`→ download ${d} (download <sel> saves one)`)
     if (doc && doc0 && doc !== doc0)
