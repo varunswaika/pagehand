@@ -81,6 +81,8 @@ export interface Addon {
   commands?: Record<string, (kit: Kit, s: Session, p: Page, rest: string[], req: Request) => Promise<string>>
   /** A running browser's status line. who: the sessions on it. */
   status?(kit: Kit, who: string): string
+  /** Writes the run log's line for a request, in place of pagehand's. */
+  runlog?(kit: Kit, session: string, verb: string, began: number, r: Reply): void
   /** Takes secrets out of an error before it is said. */
   scrub?(text: string): string
   /** Messages by id. Each gets the message's values and pagehand's own text, and returns the text to say. */

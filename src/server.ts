@@ -51,7 +51,7 @@ export const BUSY = 3,
 const READS = /^(get|snapshot|screenshot|tab|status|close|url|title|network|errors|dialog)$/
 /** After these the page is as the last receipt or snapshot saw it, so the next receipt compares with that. */
 const KEEPS =
-  /^(snapshot|get|url|title|screenshot|network|errors|dialog|click|hover|fill|type|select|upload|press|check|uncheck|status)$/
+  /^(snapshot|get|url|title|screenshot|network|errors|dialog|click|hover|fill|type|select|upload|press|key|check|uncheck|status)$/
 const CLOSE = /^(close|done|stop)$/
 
 const ms = (name: string, fallback: number) => Number(process.env[name]) || fallback
@@ -339,6 +339,10 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     }
   }
 
+  // The run log's line for a request, or the add-on's own.
+  const logRun = (name: string, verb: string, began: number, r: Reply) =>
+    addon.runlog ? addon.runlog(kit, name, verb, began, r) : note(profile, name, verb, r.code, began, r.out)
+
   async function receive(req: Request, gone: () => boolean): Promise<Reply> {
     const { session: name, args } = req
     if (args[0] === "status") {
@@ -350,7 +354,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     log(`${name} ${args[0]}`)
     const began = Date.now()
     // A refusal still goes in the run log.
-    const noted = (r: Reply) => (note(profile, name, args[0], r.code, began, r.out), r)
+    const noted = (r: Reply) => (logRun(name, args[0], began, r), r)
     // A profile has one set of cookies, so one session drives it until it runs close. The rest wait in line.
     let queued = ""
     const holder = [...sessions.values()][0]
@@ -434,7 +438,11 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     }
     let s = sessions.get(name)
     if (!s && released.has(name)) {
-      queued += `(Your turn on ${profile} ended after ${config.abandonMinutes} idle minutes, because ${released.get(name)} was waiting. This is a fresh tab.)\n`
+      queued += say(
+        "released",
+        { profile, by: released.get(name) },
+        `(Your turn on ${profile} ended after ${config.abandonMinutes} idle minutes, because ${released.get(name)} was waiting. This is a fresh tab.)\n`,
+      )
       released.delete(name)
       keepReleased()
     }
@@ -496,7 +504,10 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       ses.debug = true
       ses.queue = ses.queue.then(() => ses.context?.pages().forEach((q) => debugOn(ses, q)))
     }
-    const shown = req.show && !show ? `\n  (${profile} is open without a window. Run close, then --show.)` : ""
+    const shown =
+      req.show && !show
+        ? say("window", { profile }, `\n  (${profile} is open without a window. Run close, then --show.)`)
+        : ""
     const job = ses.queue.then(
       () => run(ses, req),
       (e) => ({ code: 1, out: "✗ " + why(e) }),
@@ -504,7 +515,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     ses.queue = job.catch(() => {})
     let r = await job
     if (addon.answered) r = await addon.answered(kit, ses, req, r)
-    note(profile, name, args[0], r.code, began, r.out)
+    logRun(name, args[0], began, r)
     return { ...r, out: queued + r.out + shown }
   }
 
@@ -761,6 +772,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     if (own) return own(kit, s, p, rest, req)
     switch (cmd) {
       case "open":
+      case "navigate":
       case "goto":
         return go(s, p, rest[0])
       case "back":
@@ -848,6 +860,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         )
       }
       case "press":
+      case "key":
         return receipt(s, p, `pressed ${rest[0]}`, async () => {
           if (s.human) await pause(rnd(150, 500))
           await p.keyboard.press(rest[0], s.human ? { delay: rnd(40, 110) } : {})
