@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-03
+
 ### Changed
 
 - Commands start about four times faster (140 ms to 32 ms against an open browser): only the server loads Playwright.
