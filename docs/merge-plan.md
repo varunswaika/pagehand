@@ -13,28 +13,21 @@ is personal or tied to one machine. Everything generic moves into pagehand.
 
 ## The add-on hook
 
-An add-on is a module that exports one object. The launcher passes it to pagehand's `main`; the server it starts loads
-the same module, so both sides share it. Every field is optional.
+An add-on is a module that exports one object. The launcher calls `use(addon)` and then pagehand's `main`; the server
+it starts loads the same module, so both sides share it. Every field is optional (`src/addon.ts` has each one).
 
-| Field                         | What it does                                                                                     |
-| ----------------------------- | ------------------------------------------------------------------------------------------------ |
-| `name`, `help`                | The program name in messages, and the help text.                                                 |
-| `say`                         | A wording table, keyed by message id. pagehand's text is the default.                            |
-| `home`, `env`                 | Where data lives, and the environment prefix for the session and test variables.                 |
-| `shared`, `session`           | The profile whose sessions each get their own cookies, and the default session name.             |
-| `flags`                       | Extra flags, carried to the server in the request.                                               |
-| `client`                      | Runs before a command is sent: answers client-side commands, or refuses one with a code.         |
-| `start`                       | How the client starts a server (a different start lock, say).                                    |
-| `engine`                      | The Playwright-compatible module the server uses.                                                |
-| `backend`                     | Starts, attaches to, measures and stops a profile's browser.                                     |
-| `contextOptions`              | Options for each new shared-profile context (screen, locale).                                    |
-| `before`, `after`             | Run around each command on the server: refuse it, or add to its answer and set its exit code.    |
-| `commands`                    | Extra server commands.                                                                           |
-| `idle`                        | The idle time for a profile.                                                                     |
-| `status`                      | The status line of a running browser.                                                            |
+| Field                                     | What it does                                                                       |
+| ----------------------------------------- | ---------------------------------------------------------------------------------- |
+| `name`, `say`                             | The program name in messages, and a wording table keyed by message id.             |
+| `cli`                                     | Runs the command line in place of pagehand's: flags, client-side commands, start.  |
+| `shared`, `config`, `locked`              | The shared profile, settings over the config file's, and a start lock of its own.  |
+| `engine`, `backend`, `contextOptions`     | The Playwright-compatible module, how a browser starts and stops, context options. |
+| `noWarnings`, `debugErrors`, `stopAfter`  | Turn off pagehand's warning check, keep errors only with --debug, the idle time.   |
+| `admit`, `tab`                            | Refuse a request before it queues; watch each tab a session sees.                  |
+| `before`, `after`, `failed`, `answered`   | Run around each command: add to its answer and set its exit code.                  |
+| `commands`, `status`, `runlog`, `scrub`   | Server commands, the status line, the run-log line, and an error scrubber.         |
 
-Server hooks get a kit: the session, its page, `go`, `find`, `label`, `receipt`, the human motions (`press`, `keys`,
-`glide`, `haul`, `pause`), `log` and `why`. Captcha code then moves to an add-on unchanged.
+Server hooks get a kit: the profile, its sessions, the browser, `go`, `page`, `tabId`, `blank`, `log`, `why` and `quit`.
 
 ## Mapping
 

@@ -1,6 +1,6 @@
 // An add-on: one object that changes how pagehand runs, for a launcher of your own. The launcher calls use(addon) before
 // it loads the rest of pagehand, and its servers do the same, so the client and the server share it. Every field is
-// optional; with none, pagehand runs as itself. See docs/addons.md.
+// optional; with none, pagehand runs as itself. See docs/merge-plan.md.
 import type { Browser, Page } from "playwright"
 import type { Config } from "./config.ts"
 import type { Reply, Request } from "./server.ts"
