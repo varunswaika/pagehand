@@ -1,0 +1,136 @@
+// A system Chromium in a systemd user unit of its own, for an add-on's backend on Linux. The unit caps its memory and
+// outlives the server that started it, and the server drives the browser over the DevTools port. Every value that makes
+// the browser one machine's own (its flags, the unit's limits, the environment) comes from the caller.
+import { spawnSync } from "node:child_process"
+import fs from "node:fs"
+import path from "node:path"
+import { pause } from "./human.ts"
+
+export const systemctl = (...a: string[]) =>
+  (spawnSync("systemctl", ["--user", ...a], { encoding: "utf8" }).stdout || "").trim()
+
+/** Whether this machine runs user units at all. */
+export const hasUnits = () => spawnSync("systemctl", ["--user", "show-environment"], { stdio: "ignore" }).status === 0
+
+/** The names after `<prefix>-` of the active units that start so. */
+export const activeUnits = (prefix: string) =>
+  systemctl("list-units", `${prefix}-*.service`, "--state=active", "--no-legend", "--plain")
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => l.split(".service")[0].slice(prefix.length + 1))
+
+/** The memory a unit holds now, in MB. */
+export const unitMB = (unit: string) =>
+  Math.round(Number(systemctl("show", unit, "-p", "MemoryCurrent", "--value")) / 1048576) || 0
+
+/** Every process of a Chromium on this profile folder. */
+export function holders(dir: string): number[] {
+  const flag = `--user-data-dir=${dir}`,
+    out: number[] = []
+  for (const pid of fs.readdirSync("/proc")) {
+    if (!/^\d+$/.test(pid)) continue
+    // Chromium rewrites its title, so its arguments are parted by spaces as often as by NULs. A profile's path has neither.
+    try {
+      if (` ${fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ")} `.includes(` ${flag} `))
+        out.push(Number(pid))
+    } catch {
+      /* gone */
+    }
+  }
+  return out
+}
+
+/** Stops every Chromium on the profile folder, in whatever unit or scope holds it, kills what is still there after five
+ * seconds, and returns how many processes would not go. Chromium moves its main process out of the unit it starts in,
+ * into a scope of its own, so stopping the unit alone can leave the browser running. */
+export async function clear(unit: string, dir: string): Promise<number> {
+  const units = new Set([`${unit}.service`])
+  for (const pid of holders(dir)) {
+    let u = ""
+    try {
+      u = fs.readFileSync(`/proc/${pid}/cgroup`, "utf8").trim().split("/").pop() || ""
+    } catch {
+      /* gone */
+    }
+    if (u === `${unit}.service` || /^app-org\.chromium\.Chromium-\d+\.scope$/.test(u)) units.add(u)
+  }
+  const gone = async () => {
+    for (let i = 0; i < 20 && holders(dir).length; i++) await pause(250)
+    return !holders(dir).length
+  }
+  for (const u of units) systemctl("stop", "--no-block", u)
+  if (await gone()) return 0
+  for (const u of units) systemctl("kill", "--signal=SIGKILL", u)
+  for (const pid of holders(dir))
+    try {
+      process.kill(pid, "SIGKILL")
+    } catch {
+      /* gone */
+    }
+  await gone()
+  return holders(dir).length
+}
+
+export interface Launch {
+  /** The unit's name, without .service. */
+  unit: string
+  /** The profile folder. */
+  dir: string
+  /** The Chromium to run, by path or by name on PATH. */
+  executable: string
+  /** Chromium's flags, past the profile folder and the DevTools port. */
+  flags?: string[]
+  /** Addresses to open. */
+  urls?: string[]
+  /** The unit's properties, such as MemoryMax=2G. */
+  properties?: string[]
+  /** The browser's environment. */
+  env?: Record<string, string>
+  /** Starts from an empty folder: what was in it goes, once its browser has stopped. */
+  empty?: boolean
+  /** Runs once the folder is ready and before the browser starts: to write its settings, say. */
+  prepare?: () => void
+}
+
+/** Starts Chromium in its unit, first stopping any still on the folder. Throws when it will not start. */
+export async function launch(o: Launch) {
+  const left = await clear(o.unit, o.dir)
+  if (left) throw new Error(`${left} Chromium processes on ${o.dir} would not stop.`)
+  if (o.empty) fs.rmSync(o.dir, { recursive: true, force: true })
+  fs.mkdirSync(o.dir, { recursive: true, mode: 0o700 })
+  // With their browser gone, its lock files would only make the next one think the folder is in use.
+  for (const f of fs.readdirSync(o.dir))
+    if (/^Singleton|^DevToolsActivePort$/.test(f)) fs.rmSync(path.join(o.dir, f), { force: true })
+  o.prepare?.()
+  const flags = [`--user-data-dir=${o.dir}`, "--remote-debugging-port=0", ...(o.flags || [])]
+  const r = spawnSync(
+    "systemd-run",
+    [
+      "--user",
+      "--collect",
+      "--quiet",
+      `--unit=${o.unit}`,
+      ...(o.properties || []).flatMap((x) => ["-p", x]),
+      ...Object.entries(o.env || {}).flatMap(([k, v]) => ["-E", `${k}=${v}`]),
+      o.executable,
+      ...flags,
+      ...(o.urls || []),
+    ],
+    { encoding: "utf8" },
+  )
+  if (r.status) throw new Error(`Chromium would not start: ${(r.stderr || r.error?.message || "").trim()}`)
+}
+
+/** The DevTools port of the browser on the folder, once it is up; "" after `ms`. */
+export async function devtoolsPort(dir: string, ms = 30000): Promise<string> {
+  for (const end = Date.now() + ms; Date.now() < end;) {
+    await pause(250)
+    try {
+      const port = fs.readFileSync(path.join(dir, "DevToolsActivePort"), "utf8").split("\n")[0]
+      if (port) return port
+    } catch {
+      /* not yet */
+    }
+  }
+  return ""
+}
