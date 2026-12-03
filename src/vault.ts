@@ -2,6 +2,9 @@
 // that keeps the vault unlocked) and bw (Bitwarden's own CLI, unlocked with BW_SESSION). Every value is read from the
 // command's output into this process's memory: never argv, never a file, never the log.
 import { execFile } from "node:child_process"
+import fs from "node:fs"
+import path from "node:path"
+import { HELD } from "./config.ts"
 
 export interface Item {
   id: string
@@ -139,17 +142,46 @@ const hostOf = (u: string) => {
 }
 export { hostOf }
 
-/** The item named, or the one for a page's site. A string is the reason there is none. */
-export function pick(items: Item[], name: string | undefined, url: string, verb: string): Item | string {
-  if (name)
-    return (
-      items.find((i) => i.name === name) ||
-      items.find((i) => i.name.toLowerCase() === name.toLowerCase()) ||
-      `✗ not found: no vault item named "${name}".`
-    )
+// Profile memory: the item a profile last signed in with, so a site with several items picks the profile's own, and an
+// account that has a profile never gets a second one.
+type Held = Record<string, { id: string; name: string }[]>
+function readHeld(): Held {
+  try {
+    return JSON.parse(fs.readFileSync(HELD, "utf8"))
+  } catch {
+    return {}
+  }
+}
+
+/** Remembers that a profile signs in with an item. */
+export function hold(profile: string, it: Item): void {
+  const m = readHeld()
+  m[profile] = [{ id: it.id, name: it.name }, ...(m[profile] || []).filter((x) => x.id !== it.id)]
+  fs.mkdirSync(path.dirname(HELD), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(HELD + ".tmp", JSON.stringify(m, null, 1) + "\n", { mode: 0o600 })
+  fs.renameSync(HELD + ".tmp", HELD)
+}
+
+/** The profile, among those that still exist, that signs in with an item (by id, or by name), or "". */
+export function holderOf(it: { id?: string; name: string }, profiles: string[]): string {
+  const m = readHeld()
+  return (
+    Object.keys(m).find(
+      (p) => profiles.includes(p) && m[p].some((x) => (it.id ? x.id === it.id : x.name === it.name)),
+    ) || ""
+  )
+}
+
+const holds = (profile: string | undefined, it: Item) =>
+  !!profile && (readHeld()[profile] || []).some((x) => x.id === it.id)
+
+// An item that is an extra secret for an account, not its sign-in. It is passed over when a sign-in item fits too.
+const EXTRA = /backup codes?|recovery codes?|app password|api key|\btoken\b/i
+
+/** The items for a page's site: the exact host first, then the same base domain. */
+export function forSite(items: Item[], url: string): { host: string; found: Item[] } {
   const host = hostOf(url)
-  if (!host || !/^https?:/.test(url))
-    return `✗ not found: open the page first, or name the item: ${verb} "<vault item>"`
+  if (!host || !/^https?:/.test(url)) return { host, found: [] }
   const base = (h: string) =>
     h
       .split(".")
@@ -159,8 +191,32 @@ export function pick(items: Item[], name: string | undefined, url: string, verb:
   const exact = items.filter((i) => sites(i).includes(host))
   const close = items.filter((i) => sites(i).some((h) => base(h) === base(host)))
   const found = exact.length ? exact : close
-  if (!found.length) return `✗ not found: no vault item for ${host}.`
-  if (found.length > 1)
-    return `✗ ${found.length} vault items match ${host}: ${found.map((i) => `"${i.name}"`).join(", ")}. Name one: ${verb} "<vault item>"`
-  return found[0]
+  const main = found.filter((i) => !EXTRA.test(i.name))
+  return { host, found: main.length ? main : found }
 }
+
+/** The item named, or the one for a page's site (the profile's own, when several fit). A string is the reason there is none. */
+export function pick(
+  items: Item[],
+  name: string | undefined,
+  url: string,
+  verb: string,
+  profile?: string,
+): Item | string {
+  if (name)
+    return (
+      items.find((i) => i.name === name) ||
+      items.find((i) => i.name.toLowerCase() === name.toLowerCase()) ||
+      `✗ not found: no vault item named "${name}".`
+    )
+  if (!/^https?:/.test(url) || !hostOf(url))
+    return `✗ not found: open the page first, or name the item: ${verb} "<vault item>"`
+  const { host, found } = forSite(items, url)
+  if (!found.length) return `✗ not found: no vault item for ${host}.`
+  const mine = found.filter((i) => holds(profile, i))
+  if (found.length > 1 && mine.length !== 1) return several(host, found, `${verb} "<vault item>"`)
+  return found.length > 1 ? mine[0] : found[0]
+}
+
+export const several = (host: string, found: Item[], how: string) =>
+  `✗ ${found.length} vault items match ${host}: ${found.map((i) => `"${i.name}"`).join(", ")}. Name one once: ${how}. The profile keeps it.`

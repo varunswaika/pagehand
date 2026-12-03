@@ -38,6 +38,7 @@ Unlock [rbw](https://github.com/doy/rbw) (`rbw unlock`, the default) or the offi
 
 ```sh
 pagehand --profile mail signin "Mail"      # or add the sign-in page's address
+pagehand signin https://mail.example.com  # finds the item, and its profile, by the site
 pagehand --profile mail open mail.example.com
 ```
 

@@ -10,6 +10,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `signin <url>` finds the vault item by the site. Without `--profile` it also finds the profile.
+- A profile remembers the item it signed in with. When a site has several items, it picks its own. An account that already has a profile does not get a second one. Only ids and names are kept.
 - A hyperfine benchmark, `make bench`, with its numbers in the README.
 - Each action answers with what came of it: the field read back (flagged when the page puts an old value back), the lines that changed, a dialog, a new tab, a download or a new page. It waits for the page to settle first.
 - Refs that survive redraws: a ref the page redrew is found again by role and name, and one that is gone fails at once.

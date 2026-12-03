@@ -78,6 +78,33 @@ test("a passkey whose vault keeps a counter is refused", async () => {
   await h.run(...P, "close")
 })
 
+test("signin <url>: the item by the site, the profile its own; several items need a name", async () => {
+  // Three items share localhost. Code site is held by the profile code, Key site by key-site.
+  let r = await h.run("signin", s.url + "/login")
+  assert.equal(r.code, 1, r.all)
+  assert.match(r.err, /3 vault items match localhost: "Code site", "Key site", "Counted site"\. Name one once/)
+  s.state.signedIn = s.state.coded = false
+  r = await h.run("--profile", "code", "signin", s.url + "/login")
+  assert.equal(r.code, 0, r.all)
+  assert.match(r.out, /✓ signed in: Code site on localhost/)
+  await h.run("--profile", "code", "close")
+  // One item for the site: no --profile goes to the profile that holds it, and makes no second one.
+  h.vault([s.items[0]])
+  s.state.signedIn = s.state.coded = false
+  r = await h.run("signin", s.url + "/login")
+  assert.equal(r.code, 0, r.all)
+  assert.match(r.out, /✓ signed in: Code site/)
+  r = await h.run("signin", "Code site", s.url + "/login")
+  assert.equal(r.code, 0, r.all)
+  assert.doesNotMatch((await h.run("profiles")).out, /code-site/)
+  await h.run("--profile", "code", "close")
+  h.vault(s.items)
+  clean(r.all)
+  const held = JSON.parse(fs.readFileSync(path.join(h.dir, "profiles", ".vault-items.json"), "utf8"))
+  assert.deepEqual(Object.keys(held).sort(), ["code", "key-site"])
+  assert.ok(!JSON.stringify(held).includes(PASSWORD))
+})
+
 test("an unknown profile fails at once, naming near ones", async () => {
   const r = await h.run("--profile", "key-sites", "open", s.url)
   assert.equal(r.code, 1)

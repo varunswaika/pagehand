@@ -3,7 +3,19 @@ import { spawn } from "node:child_process"
 import fs from "node:fs"
 import net from "node:net"
 import { fileURLToPath } from "node:url"
-import { ensureDirs, FRESH, logOf, near, noteOf, profileDir, profileNames, RUN, socketOf } from "./config.ts"
+import {
+  ensureDirs,
+  FRESH,
+  loadConfig,
+  logOf,
+  near,
+  noteOf,
+  profileDir,
+  profileNames,
+  RUN,
+  socketOf,
+} from "./config.ts"
+import { forSite, holderOf, several, vaultOf } from "./vault.ts"
 import { pause } from "./human.ts"
 import type { Reply, Request } from "./server.ts"
 
@@ -98,9 +110,25 @@ export interface Run {
 export async function send(o: Run): Promise<Reply> {
   ensureDirs()
   let profile = o.profile
-  // signin with no profile: one profile per account, named after its vault item, made on first use.
+  // signin <url> with no profile: the item is the site's, and the profile the one that signs in with it (or is named after it).
+  if (!profile && o.args[0] === "signin" && /^https?:/.test(o.args[1] || "")) {
+    const url = o.args[1]
+    const vault = vaultOf(o.vault || loadConfig().vault, process.env)
+    if (!(await vault.unlocked()))
+      return { code: 1, out: `✗ needs a person: the vault is locked. Run: ${vault.unlockHint}` }
+    const { host, found } = forSite(await vault.list(), url)
+    if (!found.length)
+      return { code: 1, out: `✗ not found: no vault item for ${host}. Name it: pagehand signin "<vault item>" ${url}` }
+    const names = profileNames()
+    const held = found.filter((i) => holderOf(i, names))
+    const it = found.length === 1 ? found[0] : held.length === 1 ? held[0] : null
+    if (!it) return { code: 1, out: several(host, found, `pagehand signin "<vault item>" ${url}`) }
+    profile = holderOf(it, names) || slug(it.name)
+    o = { ...o, args: ["signin", it.name, url] }
+  }
+  // signin with no profile: one profile per account, the one that signs in with the item, or one named after it, made on first use.
   if (!profile && o.args[0] === "signin" && o.args[1]) {
-    profile = slug(o.args[1])
+    profile = holderOf({ name: o.args[1] }, profileNames()) || slug(o.args[1])
     if (!profile) return { code: 1, out: `✗ "${o.args[1]}" makes no profile name. Pass --profile.` }
   }
   profile ||= FRESH

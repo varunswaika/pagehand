@@ -56,6 +56,9 @@ export const RUN = home
     ? path.join(process.env.XDG_RUNTIME_DIR, "pagehand")
     : path.join(os.tmpdir(), `pagehand-${os.userInfo().uid}`)
 
+/** Which vault item each profile signs in with: ids and names only. A dot file, so it is never taken for a profile. */
+export const HELD = path.join(PROFILES, ".vault-items.json")
+
 /** The browser with no profile: no sign-ins, and each session has its own cookies. */
 export const FRESH = "fresh"
 

@@ -685,8 +685,15 @@ export async function serve(profile: string, show: boolean): Promise<void> {
           hold: (w: WebAuthn | null) => {
             s.webauthn = w
           },
+          profile: fresh ? undefined : profile,
         }
-        if (cmd === "signin") return signin(ctx, rest[0], rest[1])
+        // signin <url>: the item is found by the site, the profile's own first.
+        if (cmd === "signin")
+          return signin(
+            ctx,
+            /^https?:/.test(rest[0] || "") ? undefined : rest[0],
+            /^https?:/.test(rest[0] || "") ? rest[0] : rest[1],
+          )
         return passkey(ctx, rest[0], rest[1] ? await find(s, p, rest[1]) : undefined)
       }
       default:

@@ -6,7 +6,7 @@ import type { Locator, Page } from "playwright"
 import { hide } from "./mask.ts"
 import { keys, pause, press, rnd, type Pointer } from "./human.ts"
 import { attach, detach, lend, type WebAuthn } from "./passkey.ts"
-import { hostOf, pick, type Vault } from "./vault.ts"
+import { hold, hostOf, pick, type Item, type Vault } from "./vault.ts"
 import { look as lookWarn, warning } from "./warn.ts"
 
 const PERSON: [RegExp, string][] = [
@@ -28,6 +28,9 @@ export interface Ctx {
   go: (url: string) => Promise<string>
   /** Set while a passkey may be lent, so the server can take it back if the command is dropped. */
   hold: (w: WebAuthn | null) => void
+  /** The profile signing in; after a sign-in it keeps the item (fresh keeps nothing). */
+  profile?: string
+  picked?: Item
 }
 
 const why = (e: any) => String(e?.message || e).split("\n")[0]
@@ -38,7 +41,9 @@ export async function signin(c: Ctx, name?: string, url?: string): Promise<strin
   const w = await attach(c.page).catch(() => null)
   c.hold(w)
   try {
-    return await steps(c, w, name, url)
+    const out = await steps(c, w, name, url)
+    if (/^✓ signed in/.test(out) && c.profile && c.picked) hold(c.profile, c.picked)
+    return out
   } finally {
     await detach(w)
     c.hold(null)
@@ -67,8 +72,9 @@ async function steps(c: Ctx, w: WebAuthn | null, name?: string, url?: string): P
   const p = c.page,
     s = c.pointer
   if (url) await c.go(url)
-  const it = pick(await c.vault.list(), name, p.url(), "signin")
+  const it = pick(await c.vault.list(), name, p.url(), "signin", c.profile)
   if (typeof it === "string") return it
+  c.picked = it
   if (!/^https?:/.test(p.url())) {
     const to = it.uris.find((u) => /^https?:/.test(u))
     if (!to) return `✗ "${it.name}" has no web address. Pass the sign-in page: signin "${it.name}" <url>`
