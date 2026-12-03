@@ -7,6 +7,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { addon } from "./addon.ts"
 
 export interface Config {
   /** Which vault command signs in: rbw or bw. */
@@ -61,6 +62,8 @@ export const HELD = path.join(PROFILES, ".vault-items.json")
 
 /** The browser with no profile: no sign-ins, and each session has its own cookies. */
 export const FRESH = "fresh"
+/** The profile whose sessions each get their own context: an add-on's, or the fresh browser. */
+export const shared = () => addon.shared || FRESH
 
 export function loadConfig(): Config {
   let file: Partial<Config> = {}
@@ -69,7 +72,7 @@ export function loadConfig(): Config {
   } catch (e: any) {
     if (e.code !== "ENOENT") throw new Error(`${CONFIG_FILE} is not valid JSON: ${e.message}`, { cause: e })
   }
-  const config = { ...DEFAULTS, ...file }
+  const config = { ...DEFAULTS, ...file, ...addon.config }
   if (config.vault !== "rbw" && config.vault !== "bw") throw new Error(`vault in ${CONFIG_FILE} is rbw or bw`)
   return config
 }
