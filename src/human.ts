@@ -6,9 +6,15 @@ import type { Locator, Page } from "playwright"
 export const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 export const rnd = (a: number, b: number) => a + Math.random() * (b - a)
 
-export interface Pointer {
-  mouse?: { x: number; y: number }
+export interface Point {
+  x: number
+  y: number
 }
+export interface Pointer {
+  mouse?: Point
+}
+/** A mouse path of your own to a thing `width` wide, in place of the slight curve; it returns where the mouse ends. */
+export type Path = (p: Page, from: Point, to: Point, width: number) => Promise<Point>
 
 async function view(p: Page) {
   return p.viewportSize() || p.evaluate(() => ({ width: innerWidth, height: innerHeight }))
@@ -21,6 +27,23 @@ export async function glide(s: Pointer, p: Page, x: number, y: number) {
   await p.mouse.move(mid.x, mid.y, { steps: Math.ceil(steps / 2) })
   await p.mouse.move(x, y, { steps: Math.ceil(steps / 2) })
   s.mouse = { x, y }
+}
+
+/** A hand's drag: to the start, press, out on an ease-out with a pixel of shake, and let go. */
+export async function haul(s: Pointer, p: Page, a: Point, b: Point) {
+  await glide(s, p, a.x, a.y)
+  await pause(rnd(150, 400))
+  await p.mouse.down()
+  await pause(rnd(100, 200))
+  for (let i = 1, n = 28; i <= n; i++) {
+    const e = 1 - Math.pow(1 - i / n, 3),
+      j = i < n ? 1 : 0
+    await p.mouse.move(a.x + (b.x - a.x) * e + j * rnd(-1, 1), a.y + (b.y - a.y) * e + j * rnd(-1, 1))
+    await pause(rnd(15, 40))
+  }
+  await pause(rnd(200, 400))
+  await p.mouse.up()
+  s.mouse = { x: b.x, y: b.y }
 }
 
 /** A moment's look after a page loads. */
@@ -42,8 +65,9 @@ export async function wheel(s: Pointer, p: Page, dx: number, dy: number) {
   }
 }
 
-/** Scrolls a thing into the middle of the view and moves the mouse onto it. Returns where on it the mouse is. */
-export async function reach(s: Pointer, el: Locator) {
+/** Scrolls a thing into the middle of the view and moves the mouse onto it, by `path` if given. Returns where on it the
+ * mouse is. */
+export async function reach(s: Pointer, el: Locator, path?: Path) {
   const p = el.page()
   await el.waitFor({ state: "visible", timeout: 10000 })
   const v = await view(p)
@@ -61,12 +85,14 @@ export async function reach(s: Pointer, el: Locator) {
   const b = await el.boundingBox()
   if (!b) return null
   const at = { x: b.width * rnd(0.3, 0.7), y: b.height * rnd(0.3, 0.7) }
-  await glide(s, p, b.x + at.x, b.y + at.y)
+  const to = { x: b.x + at.x, y: b.y + at.y }
+  if (path) s.mouse = await path(p, s.mouse || { x: rnd(200, 600), y: rnd(150, 400) }, to, b.width)
+  else await glide(s, p, to.x, to.y)
   return at
 }
 
-export async function press(s: Pointer, el: Locator, t: { timeout: number }) {
-  const at = await reach(s, el)
+export async function press(s: Pointer, el: Locator, t: { timeout: number }, path?: Path) {
+  const at = await reach(s, el, path)
   await pause(rnd(60, 220))
   await el.click({ ...t, delay: rnd(40, 120), ...(at ? { position: at } : {}) })
 }
