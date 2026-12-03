@@ -42,7 +42,8 @@ export function holders(dir: string): number[] {
 
 /** Stops every Chromium on the profile folder, in whatever unit or scope holds it, kills what is still there after five
  * seconds, and returns how many processes would not go. Chromium moves its main process out of the unit it starts in,
- * into a scope of its own, so stopping the unit alone can leave the browser running. */
+ * into a scope of its own, so stopping the unit alone can leave the browser running. And the unit waits for all of its
+ * own: a crash handler that ignores SIGTERM keeps it stopping, and a new start under its name failing, for 90 seconds. */
 export async function clear(unit: string, dir: string): Promise<number> {
   const units = new Set([`${unit}.service`])
   for (const pid of holders(dir)) {
@@ -54,9 +55,14 @@ export async function clear(unit: string, dir: string): Promise<number> {
     }
     if (u === `${unit}.service` || /^app-org\.chromium\.Chromium-\d+\.scope$/.test(u)) units.add(u)
   }
+  const up = () =>
+    holders(dir).length > 0 ||
+    /^(active|activating|deactivating|reloading)$/.test(
+      systemctl("show", `${unit}.service`, "-p", "ActiveState", "--value"),
+    )
   const gone = async () => {
-    for (let i = 0; i < 20 && holders(dir).length; i++) await pause(250)
-    return !holders(dir).length
+    for (let i = 0; i < 20 && up(); i++) await pause(250)
+    return !up()
   }
   for (const u of units) systemctl("stop", "--no-block", u)
   if (await gone()) return 0
