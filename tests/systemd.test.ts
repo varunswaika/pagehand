@@ -22,7 +22,8 @@ test("launch starts Chromium in its unit, and clear stops it and leaves nothing"
       unit,
       dir,
       executable: browserPath() || chromium.executablePath(),
-      flags: ["--headless=new", "--no-first-run"],
+      // As Playwright starts it: CI runners such as Ubuntu's allow no sandbox to a browser they don't know.
+      flags: ["--headless=new", "--no-first-run", "--no-sandbox"],
       properties: ["MemoryMax=1G"],
       env: { LANGUAGE: "en" },
       prepare: () => (prepared = !fs.existsSync(path.join(dir, "SingletonLock"))),
