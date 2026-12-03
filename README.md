@@ -32,6 +32,8 @@ pagehand close
 
 Run `pagehand help` for every command and the exit codes.
 
+A script that drives its own Playwright can still let pagehand own the browser: `pagehand server` starts a headless Chromium with the script's Playwright, prints its endpoint for `chromium.connect()`, and stops it and removes its folder when stdin closes.
+
 ## Sign in from your vault
 
 Unlock [rbw](https://github.com/doy/rbw) (`rbw unlock`, the default) or the official [bw](https://bitwarden.com/help/cli/) (`export BW_SESSION="$(bw unlock --raw)"`, then pass `--vault bw`). Then name the vault item:

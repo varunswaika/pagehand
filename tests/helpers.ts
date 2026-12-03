@@ -7,7 +7,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium } from "playwright"
 
-const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
+export const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
 const FAKE = fileURLToPath(new URL("./fake-vault.ts", import.meta.url))
 
 /** The Chromium Playwright installed, else PAGEHAND_CHROMIUM, else the system's. */
@@ -28,6 +28,8 @@ export interface Ran {
 
 export interface Home {
   dir: string
+  /** The environment its commands run in. */
+  env: NodeJS.ProcessEnv
   run: (...args: string[]) => Promise<Ran>
   /** Sets the fake vault's items, and whether it is locked. */
   vault: (items: any[], locked?: boolean) => void
@@ -69,6 +71,7 @@ export function home(config: Record<string, unknown> = {}, env: Record<string, s
     })
   return {
     dir,
+    env: full,
     run,
     vault: (items, locked = false) => fs.writeFileSync(vaultFile, JSON.stringify({ items, locked }), { mode: 0o600 }),
     async end() {

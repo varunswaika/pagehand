@@ -25,6 +25,9 @@ Sign-in: signin [<vault item>] [url]   signs the profile in from the vault, insi
            item before, else one named after it. A profile keeps its item, so with several items for a site it picks
            its own. signin <url> alone finds the item, and the profile, by the site.
          passkey [<vault item>] [sel]  lends the page the item's passkey for one request (sel is the button that asks).
+Scripts: server [--playwright <dir>] ['<launch options JSON>']   a plain headless Chromium for a script's own
+           Playwright: prints its endpoint for chromium.connect(), and stops when stdin closes. Playwright is found
+           from the current folder, or <dir>. status lists each one running.
 Ending:  close   ends your session, and stops the browser when no one else is on it.
 Aliases: goto and navigate are open; key is press; done and stop are close.
 Other:   stats [days] | status | profiles | profiles add <name> | profiles remove <name> | help | version

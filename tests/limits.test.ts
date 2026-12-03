@@ -4,7 +4,9 @@ import fs from "node:fs"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import { ask } from "../src/client.ts"
-import { alive, browserPath, home, type Home } from "./helpers.ts"
+import { spawn } from "node:child_process"
+import { chromium } from "playwright"
+import { alive, browserPath, CLI, home, type Home } from "./helpers.ts"
 import { site, type Site } from "./site.ts"
 
 let s: Site
@@ -153,6 +155,40 @@ test("a server under a tag keeps its own files by the tag", async () => {
     assert.ok(fs.existsSync(path.join(h.dir, "run", "shared.t.lock")))
     await h.end()
     await server
+  } finally {
+    await h.end()
+  }
+})
+
+test("server serves a script's own Playwright, is in status, and goes when its stdin closes", async () => {
+  const h = home()
+  try {
+    const exe = browserPath()
+    const c = spawn(process.execPath, [CLI, "server", JSON.stringify(exe ? { executablePath: exe } : {})], {
+      env: h.env,
+      cwd: process.cwd(),
+    })
+    let out = ""
+    c.stdout.on("data", (d) => (out += d))
+    for (let i = 0; i < 150 && !out.includes("\n"); i++) await sleep(100)
+    assert.match(out, /^wss?:\/\//)
+    const b = await chromium.connect(out.trim())
+    const p = await b.newPage()
+    await p.goto(s.url + "/form")
+    assert.equal(await p.title(), "Form")
+    await b.close()
+    const st = await h.run("status")
+    assert.match(st.out, new RegExp(`^script ${c.pid}: started \\d\\d:\\d\\d from `, "m"))
+    const dir = path.join(h.dir, "run", "scripts", String(c.pid))
+    assert.ok(fs.existsSync(dir))
+    const closed = new Promise((r) => c.on("close", r))
+    c.stdin.end()
+    assert.equal(await closed, 0)
+    assert.ok(!fs.existsSync(dir), "its folder goes")
+    assert.doesNotMatch((await h.run("status")).out, /^script /m)
+    const bad = await h.run("server", "{nope")
+    assert.equal(bad.code, 1)
+    assert.match(bad.err, /one JSON object/)
   } finally {
     await h.end()
   }
