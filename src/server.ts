@@ -139,6 +139,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     profile,
     tag,
     shared: fresh,
+    solo: false,
     show,
     extra: o.extra || {},
     sessions,
@@ -151,6 +152,10 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     blank: () => blank(),
     quit: () => quit(),
   }
+  // A profile has one set of cookies. With oneDriver one session drives it at a time and the rest wait in line;
+  // otherwise each session has its own window on it, and only a sign-in to the same site waits for another's.
+  const solo = (kit.solo = !fresh && (addon.oneDriver ? addon.oneDriver(kit) : !!config.oneDriver))
+  const signing = new Map<string, string>()
 
   // The browser starts while the socket already listens, so the first command waits for it rather than for a socket.
   // One that will not start answers that command with why, and the server ends.
@@ -299,7 +304,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   async function sweep() {
     const quiet = (s: Session) => Date.now() - Math.max(s.last, s.until || 0)
     for (const s of [...sessions.values()])
-      if (fresh && quiet(s) > IDLE) {
+      if ((fresh || (!solo && sessions.size > 1)) && quiet(s) > IDLE) {
         log(`${s.name}: idle, closed`)
         await end(s)
       }
@@ -328,13 +333,23 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     sessions.delete(s.name)
     await detach(s.webauthn)
     s.webauthn = null
-    if (!fresh || !s.context) return
-    const cdp = await browser?.newBrowserCDPSession().catch(() => null)
-    for (const p of s.context.pages()) {
+    if (!s.context || solo) return
+    // On a profile others drive, the session's tabs close, but never the browser's last one.
+    const mine = fresh ? s.context.pages() : s.context.pages().filter((p) => owner.get(p) === s)
+    if (!fresh && mine.length === s.context.pages().length) {
+      const [keep, ...rest] = mine
+      for (const p of rest) await p.close().catch(() => {})
+      owner.delete(keep)
+      await keep?.goto("about:blank", { timeout: 5000 }).catch(() => {})
+      return
+    }
+    const cdp = await (browser || shared?.browser())?.newBrowserCDPSession().catch(() => null)
+    for (const p of mine) {
       const id = targets.get(p)
       if (cdp && id) await cdp.send("Target.closeTarget", { targetId: id }).catch(() => {})
     }
-    await Promise.race([s.context.close().catch(() => {}), pause(3000)])
+    if (fresh) await Promise.race([s.context.close().catch(() => {}), pause(3000)])
+    else for (const p of mine) await Promise.race([p.close().catch(() => {}), pause(3000)])
     if (cdp) cdp.detach().catch(() => {})
   }
 
@@ -362,18 +377,18 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       const who = [...sessions.values()].map((s) => `${s.name} (idle ${mins(s.last)} min)`).join(", ") || "no one"
       if (addon.status) return { code: 0, out: addon.status(kit, who) }
       const waiting = line.length ? `, waiting: ${line.join(", ")}` : ""
-      return { code: 0, out: `${profile}: ${memory()} MB, ${fresh ? "sessions" : "driven by"} ${who}${waiting}` }
+      return { code: 0, out: `${profile}: ${memory()} MB, ${solo ? "driven by" : "sessions"} ${who}${waiting}` }
     }
     log(`${name} ${args[0]}`)
     const began = Date.now()
     // A refusal still goes in the run log.
     const noted = (r: Reply) => (logRun(name, args[0], began, r), r)
-    // A profile has one set of cookies, so one session drives it until it runs close. The rest wait in line.
+    // With oneDriver, one session drives the profile until it runs close. The rest wait in line.
     let queued = ""
     const holder = [...sessions.values()][0]
     const refused = addon.admit?.(kit, req, holder)
     if (refused) return noted(refused)
-    if (!fresh && holder && holder.name !== name) {
+    if (solo && holder && holder.name !== name) {
       if (CLOSE.test(args[0])) return { code: 0, out: `✓ ${name} held nothing. ${holder.name} is driving ${profile}.` }
       const from = Date.now(),
         first = holder.name
@@ -421,7 +436,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     if (CLOSE.test(args[0])) {
       const s = sessions.get(name)
       // The next in line starts on an empty tab, so the tab is emptied before the turn passes.
-      if (s && !fresh && line.length) await blank()
+      if (s && solo && line.length) await blank()
       if (s) await end(s)
       if (sessions.size)
         return { code: 0, out: `✓ Closed ${name}. Still on ${profile}: ${[...sessions.keys()].join(", ")}` }
@@ -489,6 +504,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         dialogs: [],
         errors: [],
         tab: (p: Page): string => tabId(made, p),
+        pages: () => own(made),
         view: back?.view || { width: 1440, height: 900, scale: 1 },
         media: back?.media || {},
         inits: back?.inits || [],
@@ -515,7 +531,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     // --debug keeps the session's page errors from here on. It stays on until the session closes.
     if (req.debug && !ses.debug) {
       ses.debug = true
-      ses.queue = ses.queue.then(() => ses.context?.pages().forEach((q) => debugOn(ses, q)))
+      ses.queue = ses.queue.then(() => own(ses).forEach((q) => debugOn(ses, q)))
     }
     const shown =
       req.show && !show
@@ -543,7 +559,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     s.fills = []
     if (!fresh) {
       s.context = shared || browser!.contexts()[0]
-      s.context.pages().forEach((p) => tabId(s, p))
+      claim(s)
       return
     }
     s.context = await browser!.newContext({
@@ -622,6 +638,11 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     if (watched.has(p)) return
     watched.add(p)
     p.on("crash", () => dead.set(p, "crashed, most likely for want of memory"))
+    // A tab a session's page opens is that session's.
+    p.on("popup", (q) => {
+      const o = owner.get(p)
+      if (o && !fresh && !holds(q)) tabId(o, q)
+    })
     listen(p, () => owner.get(p))
     p.on("response", (r) => {
       try {
@@ -639,17 +660,82 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       const url = s.current.url(),
         how = dead.get(s.current)
       s.current.close().catch(() => {})
-      s.current = await s.context.newPage()
+      s.current = await window(s)
       tabId(s, s.current)
       if (url !== "about:blank") await go(s, s.current, url).catch(() => {})
       s.said += `(The tab had ${how}. This is a fresh one at ${url}.)\n`
     }
-    const pages = s.context.pages()
-    pages.forEach((p) => tabId(s, p))
+    claim(s)
+    const pages = own(s)
     if (s.current && pages.includes(s.current)) return s.current
-    s.current = pages[0] || (await s.context.newPage())
+    s.current = pages[0] || (await window(s))
     tabId(s, s.current)
     return s.current
+  }
+
+  // Whose tabs are whose. On the fresh browser a session's context is its own. On a profile with oneDriver the driver
+  // takes every tab; otherwise a session takes the tabs no live session holds only while no other session holds any.
+  const holds = (p: Page) => {
+    const o = owner.get(p)
+    return !!o && sessions.get(o.name) === o
+  }
+  function own(s: Session): Page[] {
+    const pages = s.context?.pages() || []
+    return fresh ? pages : pages.filter((p) => owner.get(p) === s)
+  }
+  function claim(s: Session) {
+    if (fresh || !s.context) return
+    const pages = s.context.pages()
+    if (solo) pages.forEach((p) => tabId(s, p))
+    else if (!pages.some((p) => holds(p) && owner.get(p) !== s))
+      pages.filter((p) => !holds(p)).forEach((p) => tabId(s, p))
+  }
+  // A session's first tab on a profile others drive opens in a window of its own: a tab behind another session's is
+  // hidden, and a hidden tab takes no screenshot. A browser that can't open a window gives a tab.
+  async function window(s: Session): Promise<Page> {
+    if (fresh || solo || !s.context.pages().some((p) => holds(p) && owner.get(p) !== s)) return s.context.newPage()
+    const mark = `about:blank#${encodeURIComponent(s.name)}-${Date.now()}`
+    const cdp = await (browser || shared?.browser())?.newBrowserCDPSession().catch(() => null)
+    if (cdp) {
+      try {
+        await cdp.send("Target.createTarget", { url: mark, newWindow: true, background: true })
+        for (const end = Date.now() + 5000; Date.now() < end; await pause(50)) {
+          const p = s.context.pages().find((q) => q.url() === mark && !holds(q))
+          if (p) {
+            tabId(s, p)
+            await p.goto("about:blank").catch(() => {})
+            return p
+          }
+        }
+      } catch {
+        /* a tab, then */
+      } finally {
+        cdp.detach().catch(() => {})
+      }
+    }
+    return s.context.newPage()
+  }
+
+  // A sign-in to a site waits while another session signs in to the same site on this profile, since both would write
+  // its cookies. Returns the release.
+  async function signinTurn(s: Session, site: string): Promise<() => void> {
+    if (fresh || solo || !site) return () => {}
+    const from = Date.now()
+    const o0 = signing.get(site)
+    if (o0 && o0 !== s.name && sessions.has(o0)) log(`${s.name}: waiting for ${o0}'s sign-in to ${site}`)
+    for (let o = o0; o && o !== s.name && sessions.has(o); o = signing.get(site)) {
+      if (Date.now() - from > WAIT)
+        throw new Error(
+          say(
+            "signing",
+            { other: o, site, profile, waited: Math.round((Date.now() - from) / 1000) },
+            `${o} is signing in to ${site} on ${profile}, and ${s.name} waited ${config.waitSeconds} s. Try again.`,
+          ),
+        )
+      await pause(250)
+    }
+    signing.set(site, s.name)
+    return () => signing.get(site) === s.name && signing.delete(site)
   }
 
   // A bare address gets https, or http for this machine.
@@ -781,8 +867,18 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     const t = { timeout: 10000 }
     const file = (f: string) => path.resolve(s.cwd || "/", f)
     const text = rest.slice(1).join(" ")
-    const own = addon.commands?.[cmd]
-    if (own) return own(kit, s, p, rest, req)
+    const mine = addon.commands?.[cmd]
+    if (/^(signin|passkey|login)$/.test(cmd)) {
+      const at = rest.find((r) => /^https?:/.test(r))
+      const done = await signinTurn(s, siteOf(at || p.url()) || rest[0] || "")
+      try {
+        if (mine) return await mine(kit, s, p, rest, req)
+        return await command(s, { ...req, args: ["_" + cmd, ...rest] })
+      } finally {
+        done()
+      }
+    }
+    if (mine) return mine(kit, s, p, rest, req)
     switch (cmd) {
       case "open":
       case "navigate":
@@ -998,7 +1094,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         let kept = 0
         const stores = (state.origins || []).filter((o: any) => o.localStorage?.length)
         for (const o of stores) {
-          const q = await p.context().newPage()
+          const q = await window(s)
           try {
             await q.goto(o.origin, { waitUntil: "domcontentloaded", timeout: 20000 })
             await q.evaluate((items: { name: string; value: string }[]) => {
@@ -1015,8 +1111,8 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       }
       case "tab":
         return tab(s, p, rest)
-      case "signin":
-      case "passkey": {
+      case "_signin":
+      case "_passkey": {
         const vault = vaultOf(req.vault || config.vault, {
           ...process.env,
           ...(req.bwSession ? { BW_SESSION: req.bwSession } : {}),
@@ -1032,7 +1128,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
           profile: fresh ? undefined : profile,
         }
         // signin <url>: the item is found by the site, the profile's own first.
-        if (cmd === "signin")
+        if (cmd === "_signin")
           return signin(
             ctx,
             /^https?:/.test(rest[0] || "") ? undefined : rest[0],
@@ -1054,7 +1150,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       const rescale = scale !== s.view.scale
       s.view = { width, height, scale }
       if (!rescale) {
-        for (const q of s.context.pages()) await q.setViewportSize({ width, height })
+        for (const q of own(s)) await q.setViewportSize({ width, height })
         return "✓ Done"
       }
       if (!fresh) throw new Error(say("scale-shared", {}, "Only the fresh browser changes scale."))
@@ -1070,7 +1166,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       const colorScheme = (v.find((x) => x === "dark" || x === "light") as "dark" | "light") || undefined
       const reducedMotion = v.includes("reduced-motion") ? ("reduce" as const) : undefined
       s.media = { colorScheme, reducedMotion }
-      for (const q of s.context.pages())
+      for (const q of own(s))
         await q.emulateMedia({ colorScheme: colorScheme || null, reducedMotion: reducedMotion || null })
       return "✓ Done"
     }
@@ -1078,7 +1174,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   }
 
   async function tab(s: Session, p: Page, [op, arg]: string[]) {
-    const pages = s.context.pages()
+    const pages = own(s)
     const line = async (q: Page) =>
       `${q === p ? "→" : " "} [${tabId(s, q)}] ${await q.title().catch(() => "")} - ${q.url()}`
     const byId = (id: string) => {
@@ -1088,7 +1184,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     }
     if (!op || op === "list") return (await Promise.all(pages.map(line))).join("\n")
     if (op === "new") {
-      s.current = await s.context.newPage()
+      s.current = await window(s)
       tabId(s, s.current)
       await s.current.bringToFront()
       if (arg) await go(s, s.current, arg)

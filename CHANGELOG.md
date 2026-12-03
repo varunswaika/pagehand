@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+
+- Several sessions drive a profile at once, each in its own window, so one session's tabs never hide another's. A tab a session's page opens is its own. A sign-in waits only while another session signs in to the same site. `oneDriver: true` (or an add-on's `oneDriver` hook) keeps one driver with a waiting line.
+
 ## [0.1.2] - 2026-12-03
 
 ### Changed

@@ -13,6 +13,8 @@ export interface Kit {
   tag: string
   /** The profile is the shared one, whose sessions each get their own context. */
   shared: boolean
+  /** One session drives this profile at a time (oneDriver); otherwise each has its own window on it. */
+  solo: boolean
   /** The server started with a window. */
   show: boolean
   /** What the launcher passed to serve, for its own hooks. */
@@ -65,7 +67,9 @@ export interface Addon {
   debugErrors?: boolean
   /** How long the browser may sit unused before it stops, in minutes, in place of idleMinutes. */
   stopAfter?(kit: Kit): number
-  /** Refuses a request before it waits its turn: a reply ends it there. holder: the session on the profile now. */
+  /** Whether one session drives this profile at a time, in place of the oneDriver setting. */
+  oneDriver?(kit: Kit): boolean
+  /** Refuses a request before it waits its turn: a reply ends it there. holder: the first session on the profile now. */
   admit?(kit: Kit, req: Request, holder: Session | undefined): Reply | void
   /** Called for each tab a session sees, once. */
   tab?(kit: Kit, s: Session, p: Page): void

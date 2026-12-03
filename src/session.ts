@@ -66,8 +66,10 @@ export interface Session extends Pointer {
   dialogs: Dialog[]
   /** Uncaught errors and console errors from this session's tabs. */
   errors: string[]
-  /** The tab's id, t1, t2 and so on. */
+  /** The tab's id, t1, t2 and so on. It makes the tab this session's. */
   tab: (p: Page) => string
+  /** This session's own tabs. On a profile other sessions share, theirs are not among them. */
+  pages: () => Page[]
   /** On the shared profile: the context's view and scale, its media, and the scripts init added, kept for a new context. */
   view: { width: number; height: number; scale: number }
   media: { colorScheme?: "light" | "dark"; reducedMotion?: "reduce" }

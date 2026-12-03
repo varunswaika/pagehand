@@ -1,4 +1,4 @@
-// One driver per profile, with a waiting line; idle stop; the memory limit.
+// Several drivers on a profile, each in its own window; one driver with a waiting line (oneDriver); idle stop; the memory limit.
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
@@ -26,8 +26,50 @@ async function stopped(h: Home, profile: string, ms = 20000) {
   return false
 }
 
-test("a profile has one driver; the next waits in line, and a third gives up", async () => {
-  const h = home({ waitSeconds: 4 })
+test("several sessions drive one profile at once, each in its own tab, with no cross-talk", async () => {
+  const h = home()
+  try {
+    await h.run("profiles", "add", "shared")
+    const P = ["--profile", "shared"]
+    const both = (fa: string[], fb: string[]) =>
+      Promise.all([h.run(...P, "--session", "a", ...fa), h.run(...P, "--session", "b", ...fb)])
+    let [a, b] = await both(["open", s.url + "/form"], ["open", s.url + "/actions"])
+    assert.equal(a.code, 0, a.all)
+    assert.equal(b.code, 0, b.all)
+    assert.doesNotMatch(a.all + b.all, /Waited|is driving/)
+    ;[a, b] = await both(["get", "url"], ["get", "url"])
+    assert.match(a.out, /\/form\s*$/)
+    assert.match(b.out, /\/actions\s*$/)
+    ;[a, b] = await both(["fill", "#name", "Ann"], ["open", s.url + "/form"])
+    assert.equal(a.code, 0, a.all)
+    ;[a, b] = await both(["click", "button"], ["fill", "#name", "Bob"])
+    ;[a, b] = await both(["eval", "document.querySelector('#out').textContent"], ["click", "button"])
+    assert.match(a.out, /Hello, Ann/)
+    ;[a, b] = await both(["screenshot", "a.png"], ["eval", "document.querySelector('#out').textContent"])
+    assert.equal(a.code, 0, a.all)
+    assert.match(b.out, /Hello, Bob/)
+    const st = (await h.run(...P, "status")).out
+    assert.match(st, /shared: \d+ MB, sessions .*a \(idle \d+ min\)/)
+    assert.match(st, /b \(idle \d+ min\)/)
+    // A tab a session's page opens is its own, and the other session never sees it.
+    await h.run(...P, "--session", "b", "open", s.url + "/actions")
+    const opened = await h.run(...P, "--session", "b", "click", "text=Other tab")
+    assert.match(opened.out, /new tab t\d+: .*\/other/, opened.all)
+    ;[a, b] = await both(["tab", "list"], ["tab", "list"])
+    assert.equal(a.out.trim().split("\n").length, 1, a.out)
+    assert.doesNotMatch(a.out, /actions|other/)
+    assert.equal(b.out.trim().split("\n").length, 2, b.out)
+    const closed = await h.run(...P, "--session", "b", "close")
+    assert.match(closed.out, /Closed b\. Still on shared: a/)
+    a = await h.run(...P, "--session", "a", "eval", "document.querySelector('#out').textContent")
+    assert.match(a.out, /Hello, Ann/)
+  } finally {
+    await h.end()
+  }
+})
+
+test("with oneDriver a profile has one driver; the next waits in line, and a third gives up", async () => {
+  const h = home({ waitSeconds: 4, oneDriver: true })
   try {
     await h.run("profiles", "add", "shared")
     const P = ["--profile", "shared"]
@@ -51,7 +93,7 @@ test("a profile has one driver; the next waits in line, and a third gives up", a
 })
 
 test("a warning on one holder's page does not stop the next holder", async () => {
-  const h = home({ waitSeconds: 20 })
+  const h = home({ waitSeconds: 20, oneDriver: true })
   try {
     await h.run("profiles", "add", "shared")
     const P = ["--profile", "shared"]
@@ -68,7 +110,7 @@ test("a warning on one holder's page does not stop the next holder", async () =>
 })
 
 test("a holder with no command while someone waits loses its turn", async () => {
-  const h = home({ waitSeconds: 20, abandonMinutes: 0.05 })
+  const h = home({ waitSeconds: 20, abandonMinutes: 0.05, oneDriver: true })
   try {
     await h.run("profiles", "add", "shared")
     const P = ["--profile", "shared"]
@@ -138,7 +180,7 @@ test("a browser that would not start says why once, and the next start shows not
 })
 
 test("a server under a tag keeps its own files by the tag", async () => {
-  const h = home({ waitSeconds: 20, abandonMinutes: 0.05 })
+  const h = home({ waitSeconds: 20, abandonMinutes: 0.05, oneDriver: true })
   try {
     await h.run("profiles", "add", "shared")
     const server = h.run("__serve", "shared", "", "shared.t")

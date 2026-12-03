@@ -41,6 +41,16 @@ test("signin with rbw: password, then an authenticator code", async () => {
   await h.run("--profile", "code", "close")
 })
 
+test("two sessions signing in to one site on a profile take turns; each ends signed in", async () => {
+  const both = await Promise.all(
+    ["a", "b"].map((n) => h.run("--profile", "code", "--session", n, "signin", "Code site", s.url + "/login")),
+  )
+  for (const r of both) assert.equal(r.code, 0, r.all)
+  const log = fs.readFileSync(path.join(h.dir, "run", "code.log"), "utf8")
+  assert.match(log, /[ab]: waiting for [ab]'s sign-in to localhost/)
+  for (const n of ["a", "b"]) await h.run("--profile", "code", "--session", n, "close")
+})
+
 test("signin with bw and a passkey; no --profile makes one named after the item", async () => {
   s.state.signedIn = s.state.keyed = false
   const r = await h.run("--vault", "bw", "signin", "Key site", s.url + "/pk/login")
