@@ -5,9 +5,10 @@ import fs from "node:fs"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright"
+import type { Browser, BrowserContext, Page } from "playwright"
+import { addon, NAME, say, type Backend, type Kit } from "./addon.ts"
 import { annotate } from "./annotate.ts"
-import { FRESH, loadConfig, lockOf, noteOf, profileDir, socketOf, type Config } from "./config.ts"
+import { loadConfig, lockOf, noteOf, profileDir, RUN, shared as sharedName, socketOf, type Config } from "./config.ts"
 import { choose, fillForm } from "./forms.ts"
 import { glide, keys, pause, press, reach, rnd, settle, wheel } from "./human.ts"
 import { find, label, receipt, secrets, snapshot } from "./look.ts"
@@ -20,7 +21,7 @@ import type { Session } from "./session.ts"
 import { passkey, signin } from "./signin.ts"
 import { vaultOf } from "./vault.ts"
 import { look, siteOf, warning } from "./warn.ts"
-import { listen, network } from "./watch.ts"
+import { bare, listen, network } from "./watch.ts"
 
 export interface Request {
   session: string
@@ -31,6 +32,10 @@ export interface Request {
   vault?: "rbw" | "bw"
   /** BW_SESSION, when the client has one, so bw unlocked after the server started still works. */
   bwSession?: string
+  /** Keep this session's page errors from now on. */
+  debug?: boolean
+  /** An add-on's own fields. */
+  [more: string]: unknown
 }
 
 export interface Reply {
@@ -51,27 +56,67 @@ const CLOSE = /^(close|done|stop)$/
 
 const ms = (name: string, fallback: number) => Number(process.env[name]) || fallback
 
-export async function serve(profile: string, show: boolean): Promise<void> {
+/** What a launcher passes to serve: the socket's name when it is not the profile's, and values for its add-on. */
+export interface ServeOptions {
+  tag?: string
+  extra?: Record<string, any>
+}
+
+const answering = (sock: string) =>
+  new Promise<boolean>((ok) => {
+    const c = net.connect(sock)
+    c.on("connect", () => {
+      c.destroy()
+      ok(true)
+    })
+    c.on("error", () => ok(false))
+  })
+
+export async function serve(profile: string, show: boolean, o: ServeOptions = {}): Promise<void> {
   const config: Config = loadConfig()
-  const fresh = profile === FRESH
-  const sock = socketOf(profile),
-    lock = lockOf(profile)
+  const fresh = profile === sharedName()
+  const tag = o.tag || profile
+  const sock = socketOf(tag),
+    lock = lockOf(tag)
   const IDLE = config.idleMinutes * 60000,
     WAIT = config.waitSeconds * 1000,
     ABANDON = config.abandonMinutes * 60000
   const log = (line: string) => console.error(new Date().toTimeString().slice(0, 8), line)
+  // Whose turn ended, and for whom, kept in a file so the holder is told even if the browser stopped in between. And
+  // each session's address and view, kept when the browser had to start again, for the session's next command.
+  const RELEASED = path.join(RUN, `${tag}.released.json`),
+    RESUME = path.join(RUN, `${tag}.resume.json`)
+  const readJSON = (f: string) => {
+    try {
+      return JSON.parse(fs.readFileSync(f, "utf8"))
+    } catch {
+      return {}
+    }
+  }
 
   // The start lock: one server per profile, however many clients start one at once. The file holds the server's pid;
-  // a file whose server is gone is stale and taken over.
-  if (!takeLock(lock)) process.exit(0)
+  // a file whose server is gone is stale and taken over. An add-on may hold a lock of its own (flock, say): then a
+  // server that finds another already answering on the socket leaves at once.
+  if (addon.locked) {
+    if (await answering(sock)) process.exit(0)
+  } else if (!takeLock(lock)) process.exit(0)
+  // The socket this server made, by its inode, so an ending server never removes another's.
+  let ino = 0
+  const mine = () => {
+    try {
+      return !!ino && fs.statSync(sock).ino === ino
+    } catch {
+      return false
+    }
+  }
   const quit = (code = 0) => {
     try {
-      if (fs.readFileSync(lock, "utf8") === String(process.pid)) fs.rmSync(lock, { force: true })
+      if (!addon.locked && fs.readFileSync(lock, "utf8") === String(process.pid)) fs.rmSync(lock, { force: true })
     } catch {
       /* gone already */
     }
     try {
-      fs.rmSync(sock, { force: true })
+      if (mine()) fs.rmSync(sock, { force: true })
     } catch {
       /* gone already */
     }
@@ -81,31 +126,60 @@ export async function serve(profile: string, show: boolean): Promise<void> {
 
   let browser: Browser | null = null
   let shared: BrowserContext | null = null
-  try {
+  let backend: Backend | null = null
+  const sessions = new Map<string, Session>()
+  const line: string[] = []
+  const released = new Map<string, string>(Object.entries(readJSON(RELEASED)))
+  const keepReleased = () => fs.writeFileSync(RELEASED, JSON.stringify(Object.fromEntries(released)), { mode: 0o600 })
+  const resume: Record<string, any> = readJSON(RESUME)
+  fs.rmSync(RESUME, { force: true })
+  let last = Date.now(),
+    ending = false
+  const kit: Kit = {
+    profile,
+    tag,
+    shared: fresh,
+    show,
+    extra: o.extra || {},
+    sessions,
+    browser: () => browser,
+    log,
+    why,
+    go: (s, p, url) => go(s, p, url),
+    page: (s) => page(s),
+    tabId: (s, p) => tabId(s, p),
+    blank: () => blank(),
+    quit: () => quit(),
+  }
+
+  // The browser starts while the socket already listens, so the first command waits for it rather than for a socket.
+  // One that will not start answers that command with why, and the server ends.
+  const started = (async () => {
+    const engine = addon.engine ? await addon.engine() : await import("playwright")
+    if (addon.backend) {
+      backend = addon.backend(kit, engine)
+      browser = await backend.start()
+      if (!fresh) shared = browser.contexts()[0]
+      browser.on("disconnected", () => ending || quit())
+      return
+    }
     const launch = { headless: !show, ...(config.executablePath ? { executablePath: config.executablePath } : {}) }
-    if (fresh) browser = await chromium.launch(launch)
+    if (fresh) browser = await engine.chromium.launch(launch)
     else {
       fs.mkdirSync(profileDir(profile), { recursive: true, mode: 0o700 })
-      shared = await chromium.launchPersistentContext(profileDir(profile), {
+      shared = await engine.chromium.launchPersistentContext(profileDir(profile), {
         ...launch,
         viewport: { width: 1440, height: 900 },
       })
     }
-  } catch (e: any) {
-    log(`the browser would not start: ${e.message}`)
-    fs.writeFileSync(noteOf(profile), `✗ The browser would not start: ${String(e.message).split("\n")[0]}`, {
-      mode: 0o600,
-    })
-    quit(1)
-  }
-  if (browser) browser.on("disconnected", () => ending || quit())
-  else shared!.on("close", () => ending || quit())
-
-  const sessions = new Map<string, Session>()
-  const line: string[] = []
-  const released = new Map<string, string>()
-  let last = Date.now(),
-    ending = false
+    if (browser) browser.on("disconnected", () => ending || quit())
+    else shared!.on("close", () => ending || quit())
+  })()
+  started.catch((e: any) => {
+    log(`the browser would not start: ${addon.scrub ? addon.scrub(e?.stack || e) : e?.message}`)
+    fs.writeFileSync(noteOf(tag), `✗ The browser would not start: ${why(e)}`, { mode: 0o600 })
+    setTimeout(() => quit(1), 1000)
+  })
 
   fs.rmSync(sock, { force: true })
   net
@@ -126,37 +200,86 @@ export async function serve(profile: string, show: boolean): Promise<void> {
         } catch {
           return reply({ code: 1, out: "✗ A request is one line of JSON." })
         }
-        receive(req, () => left).then(reply, (e) => reply({ code: 1, out: "✗ " + why(e) }))
+        started.then(() => receive(req, () => left)).then(reply, (e) => reply({ code: 1, out: "✗ " + why(e) }))
       })
     })
-    .listen(sock, () => fs.chmodSync(sock, 0o600))
+    .listen(sock, () => {
+      fs.chmodSync(sock, 0o600)
+      ino = fs.statSync(sock).ino
+    })
   log(`started ${profile}${show ? " with a window" : ""}`)
   prune()
 
   setInterval(sweep, ms("PAGEHAND_SWEEP_MS", 30000)).unref()
-  setInterval(watch, ms("PAGEHAND_WATCH_MS", 15000)).unref()
+  if (!addon.backend) setInterval(watch, ms("PAGEHAND_WATCH_MS", 15000)).unref()
 
   function why(e: any): string {
     const [first, ...more] = String(e?.message || e).split("\n")
     const waiting = more.find((l) => l.includes("waiting for"))
     if (/crashed/i.test(first))
-      return "The tab crashed, most likely for want of memory. The next command opens a fresh one."
-    return (
+      return say("crashed", {}, "The tab crashed, most likely for want of memory. The next command opens a fresh one.")
+    const out = (
       first +
       (waiting
         ? " It was " + waiting.replace(new RegExp(String.fromCharCode(27) + "\\[\\d+m", "g"), "").replace(/^[\s-]+/, "")
         : "")
     ).replace(/^\w+\.\w+: /, "")
+    return addon.scrub ? addon.scrub(out) : out
   }
   const mins = (t: number) => Math.round((Date.now() - t) / 60000)
-  const memory = () => treeMB()
+  const memory = () => (backend?.memory ? backend.memory() : treeMB())
 
-  async function stop(how: string) {
-    if (ending) return
+  // leave: the last session closed it. Returns words for the closing answer.
+  async function stop(how: string, leave = false): Promise<string> {
+    if (ending) return ""
     ending = true
     for (const s of sessions.values()) await detach(s.webauthn)
+    if (backend) {
+      // A server whose socket is gone or another's holds no browser of its own: it leaves without touching one.
+      if (!mine() && ino) {
+        log("stop: not this server's socket, so it leaves the browser be")
+        quit()
+      }
+      return (await backend.stop(leave)) || ""
+    }
     await Promise.race([(shared || browser)?.close().catch(() => {}), pause(10000)])
     log(`stop: ${how}`)
+    return ""
+  }
+
+  // Whether the browser itself still answers: a fresh tab of its own runs a line of script within five seconds.
+  async function answers(): Promise<boolean> {
+    if (!browser) return true
+    let c: BrowserContext | undefined
+    const probe = (async () => {
+      c = await browser!.newContext()
+      await (await c.newPage()).evaluate("1")
+      return true
+    })()
+    const ok = await Promise.race([probe.catch(() => false), pause(5000).then(() => false)])
+    c?.close().catch(() => {})
+    return ok
+  }
+  // A browser that can't run a blank tab is wedged, and every session waits on it. Each shared session's address and
+  // view are kept, the browser is stopped, and the server ends: the next command starts a fresh browser that reopens them.
+  async function restart() {
+    if (ending) return
+    ending = true
+    if (fresh) {
+      const kept: Record<string, unknown> = {}
+      for (const s of sessions.values())
+        kept[s.name] = {
+          url: s.current && !s.current.isClosed() ? s.current.url() : "",
+          view: s.view,
+          media: s.media,
+          inits: s.inits,
+        }
+      fs.writeFileSync(RESUME, JSON.stringify(kept), { mode: 0o600 })
+    }
+    if (backend?.restart) await backend.restart()
+    else await Promise.race([(shared || browser)?.close().catch(() => {}), pause(10000)])
+    log("restart: no blank tab answered in 5 seconds")
+    quit()
   }
 
   // A fresh session idle for the idle time loses its tabs. A browser no one has used for that long stops.
@@ -167,7 +290,8 @@ export async function serve(profile: string, show: boolean): Promise<void> {
         log(`${s.name}: idle, closed`)
         await end(s)
       }
-    if (Date.now() - Math.max(last, ...[...sessions.values()].map((s) => s.until || 0)) > IDLE) {
+    const after = addon.stopAfter ? addon.stopAfter(kit) * 60000 : IDLE
+    if (Date.now() - Math.max(last, ...[...sessions.values()].map((s) => s.until || 0)) > after) {
       await stop("idle")
       quit()
     }
@@ -185,15 +309,26 @@ export async function serve(profile: string, show: boolean): Promise<void> {
     quit()
   }
 
+  // The browser closes each tab itself, by its target, since a stuck page can't answer a close of its own.
+  const targets = new WeakMap<Page, string>()
   async function end(s: Session) {
     sessions.delete(s.name)
     await detach(s.webauthn)
     s.webauthn = null
-    if (fresh) await Promise.race([s.context.close().catch(() => {}), pause(3000)])
+    if (!fresh || !s.context) return
+    const cdp = await browser?.newBrowserCDPSession().catch(() => null)
+    for (const p of s.context.pages()) {
+      const id = targets.get(p)
+      if (cdp && id) await cdp.send("Target.closeTarget", { targetId: id }).catch(() => {})
+    }
+    await Promise.race([s.context.close().catch(() => {}), pause(3000)])
+    if (cdp) cdp.detach().catch(() => {})
   }
 
   // The next holder of a profile starts on one empty tab, with the cookies as they are.
   async function blank() {
+    if (fresh) return
+    shared ||= browser?.contexts()[0] || null
     if (!shared) return
     try {
       const [first, ...others] = shared.pages()
@@ -208,13 +343,19 @@ export async function serve(profile: string, show: boolean): Promise<void> {
     const { session: name, args } = req
     if (args[0] === "status") {
       const who = [...sessions.values()].map((s) => `${s.name} (idle ${mins(s.last)} min)`).join(", ") || "no one"
+      if (addon.status) return { code: 0, out: addon.status(kit, who) }
       const waiting = line.length ? `, waiting: ${line.join(", ")}` : ""
       return { code: 0, out: `${profile}: ${memory()} MB, ${fresh ? "sessions" : "driven by"} ${who}${waiting}` }
     }
     log(`${name} ${args[0]}`)
+    const began = Date.now()
+    // A refusal still goes in the run log.
+    const noted = (r: Reply) => (note(profile, name, args[0], r.code, began, r.out), r)
     // A profile has one set of cookies, so one session drives it until it runs close. The rest wait in line.
     let queued = ""
     const holder = [...sessions.values()][0]
+    const refused = addon.admit?.(kit, req, holder)
+    if (refused) return noted(refused)
     if (!fresh && holder && holder.name !== name) {
       if (CLOSE.test(args[0])) return { code: 0, out: `✓ ${name} held nothing. ${holder.name} is driving ${profile}.` }
       const from = Date.now(),
@@ -227,6 +368,7 @@ export async function serve(profile: string, show: boolean): Promise<void> {
         if (h && !h.busy && line[0] === name && Date.now() - Math.max(h.last, h.until || 0) > ABANDON) {
           log(`${h.name}: no command for ${mins(h.last)} min while ${name} waited, so its turn ended`)
           released.set(h.name, name)
+          keepReleased()
           await end(h)
           await blank()
         }
@@ -238,11 +380,23 @@ export async function serve(profile: string, show: boolean): Promise<void> {
         return { code: BUSY, out: "" }
       }
       const now = [...sessions.values()][0]
-      if (now && now.name !== name)
-        return {
-          code: BUSY,
-          out: `✗ ${now.name} is driving ${profile}, and ${name} waited ${Math.round((Date.now() - from) / 1000)} s in line. Try again, or ask it to close.`,
+      if (now && now.name !== name) {
+        const v = {
+          holder: now.name,
+          idle: mins(now.last),
+          profile,
+          name,
+          waited: Math.round((Date.now() - from) / 1000),
         }
+        return noted({
+          code: BUSY,
+          out: say(
+            "waited",
+            v,
+            `✗ ${now.name} is driving ${profile}, and ${name} waited ${v.waited} s in line. Try again, or ask it to close.`,
+          ),
+        })
+      }
       queued = `(Waited ${Math.round((Date.now() - from) / 1000)} s for ${first} to close ${profile}.)\n`
     }
     // Only a request that runs counts as use: a refused one must not keep the browser awake.
@@ -257,8 +411,8 @@ export async function serve(profile: string, show: boolean): Promise<void> {
       if (line.length) {
         return { code: 0, out: `✓ Closed ${name}. Next on ${profile}: ${line[0]}` }
       }
-      await stop("closed")
-      return { code: 0, out: `✓ Closed ${name} and stopped the ${profile} browser`, last: true }
+      const told = await stop("closed", true)
+      return { code: 0, out: `✓ Closed ${name} and stopped the ${profile} browser` + told, last: true }
     }
     // The fresh browser holds a set number of sessions. Past that a new one waits for a seat.
     if (fresh && !sessions.has(name) && sessions.size >= config.sessions) {
@@ -266,25 +420,31 @@ export async function serve(profile: string, show: boolean): Promise<void> {
       const from = Date.now()
       while (Date.now() - from < WAIT && sessions.size >= config.sessions && !gone()) await pause(250)
       if (gone()) return { code: BUSY, out: "" }
-      if (sessions.size >= config.sessions)
-        return {
+      if (sessions.size >= config.sessions) {
+        const who = [...sessions.values()].map((o) => `${o.name} (idle ${mins(o.last)} min)`).join(", ")
+        return noted({
           code: BUSY,
-          out:
-            `✗ ${config.sessions} sessions are on the fresh browser, and none closed in ${config.waitSeconds} s: ` +
-            [...sessions.values()].map((o) => `${o.name} (idle ${mins(o.last)} min)`).join(", "),
-        }
+          out: say(
+            "seats",
+            { seats: config.sessions, wait: config.waitSeconds, who },
+            `✗ ${config.sessions} sessions are on the fresh browser, and none closed in ${config.waitSeconds} s: ${who}`,
+          ),
+        })
+      }
     }
     let s = sessions.get(name)
     if (!s && released.has(name)) {
       queued += `(Your turn on ${profile} ended after ${config.abandonMinutes} idle minutes, because ${released.get(name)} was waiting. This is a fresh tab.)\n`
       released.delete(name)
+      keepReleased()
     }
     if (!s) {
-      const context = fresh ? await browser!.newContext({ viewport: { width: 1440, height: 900 } }) : shared!
+      const back = resume[name]
+      delete resume[name]
       s = {
         name,
         cwd: req.cwd,
-        context,
+        context: null as unknown as BrowserContext,
         current: null,
         ids: new Map(),
         nextId: 1,
@@ -308,28 +468,125 @@ export async function serve(profile: string, show: boolean): Promise<void> {
         dialogs: [],
         errors: [],
         tab: (p: Page): string => tabId(made, p),
+        view: back?.view || { width: 1440, height: 900, scale: 1 },
+        media: back?.media || {},
+        inits: back?.inits || [],
+        debug: false,
       }
       const made: Session = s
       sessions.set(name, s)
+      s.queue = context(s)
+      if (back?.url && back.url !== "about:blank")
+        s.queue = s.queue.then(async () => {
+          made.current = await made.context.newPage()
+          tabId(made, made.current)
+          await go(made, made.current, back.url).catch(() => {})
+          made.said = say(
+            "resumed",
+            { url: back.url },
+            `(The browser stopped answering and started again. This is a fresh tab at ${back.url}.)\n`,
+          )
+        })
     }
     const ses = s
     ses.cwd = req.cwd
     ses.human = !!req.human
+    // --debug keeps the session's page errors from here on. It stays on until the session closes.
+    if (req.debug && !ses.debug) {
+      ses.debug = true
+      ses.queue = ses.queue.then(() => ses.context?.pages().forEach((q) => debugOn(ses, q)))
+    }
     const shown = req.show && !show ? `\n  (${profile} is open without a window. Run close, then --show.)` : ""
-    const began = Date.now()
-    const job = ses.queue.then(() => run(ses, req))
+    const job = ses.queue.then(
+      () => run(ses, req),
+      (e) => ({ code: 1, out: "✗ " + why(e) }),
+    )
     ses.queue = job.catch(() => {})
-    const r = await job
+    let r = await job
+    if (addon.answered) r = await addon.answered(kit, ses, req, r)
     note(profile, name, args[0], r.code, began, r.out)
     return { ...r, out: queued + r.out + shown }
+  }
+
+  // On the shared profile a session is a context of its own: its own cookies, storage and tabs. A profile has the one
+  // it was started with. state: the cookies and storage a new context takes over, when set viewport changes the scale.
+  async function context(s: Session, storageState?: any) {
+    s.ids = new Map()
+    s.current = null
+    s.refInfo = new Map()
+    s.refPage = undefined
+    s.after = s.seen = null
+    s.fills = []
+    if (!fresh) {
+      s.context = shared || browser!.contexts()[0]
+      s.context.pages().forEach((p) => tabId(s, p))
+      return
+    }
+    s.context = await browser!.newContext({
+      viewport: { width: s.view.width, height: s.view.height },
+      deviceScaleFactor: s.view.scale,
+      colorScheme: s.media.colorScheme || null,
+      reducedMotion: s.media.reducedMotion || null,
+      storageState,
+      ...addon.contextOptions?.(kit, s),
+    })
+    for (const source of s.inits) await s.context.addInitScript(source)
+  }
+
+  // --debug: the tab's uncaught errors, console errors and browser log errors, heard over CDP.
+  const debugged = new WeakSet<Page>()
+  function debugOn(s: Session, p: Page) {
+    if (!addon.debugErrors || !s.debug || debugged.has(p)) return
+    debugged.add(p)
+    s.context
+      .newCDPSession(p)
+      .then(async (c) => {
+        const add = (t: string) => {
+          s.errors.push(
+            `${new Date().toTimeString().slice(0, 8)} ${tabId(s, p)} ${String(t).replace(/\s+/g, " ").slice(0, 400)}`,
+          )
+          if (s.errors.length > 100) s.errors.shift()
+        }
+        c.on("Runtime.exceptionThrown", (e: any) =>
+          add(
+            "uncaught " + (e.exceptionDetails.exception?.description || e.exceptionDetails.text || "").split("\n")[0],
+          ),
+        )
+        c.on("Runtime.consoleAPICalled", (e: any) => {
+          if (/^(error|assert)$/.test(e.type))
+            add("console.error " + e.args.map((a: any) => a.value ?? a.description ?? "").join(" "))
+        })
+        c.on("Log.entryAdded", (e: any) => {
+          if (e.entry.level === "error")
+            add(`${e.entry.source} ${e.entry.text}${e.entry.url ? " " + bare(e.entry.url) : ""}`)
+        })
+        await c.send("Runtime.enable")
+        await c.send("Log.enable")
+      })
+      .catch(() => {})
   }
 
   // The session that holds each tab now, for what the tab does between commands: a dialog, an error.
   const owner = new WeakMap<Page, Session>()
   function tabId(s: Session, p: Page): string {
     owner.set(p, s)
+    debugOn(s, p)
     if (!s.ids.has(p)) {
       s.ids.set(p, "t" + s.nextId++)
+      s.context
+        .newCDPSession(p)
+        .then(async (c) => {
+          targets.set(p, (await c.send("Target.getTargetInfo")).targetInfo.targetId)
+          await c.detach()
+        })
+        .catch(() => {})
+      // Playwright forces a light colour scheme on pages it attaches to. Give the browser's own back, or the session's.
+      p.emulateMedia({
+        colorScheme: s.media?.colorScheme || null,
+        reducedMotion: s.media?.reducedMotion || null,
+        forcedColors: null,
+      }).catch(() => {})
+      if (!watched.has(p)) addon.tab?.(kit, s, p)
       watchPage(p)
     }
     return s.ids.get(p)!
@@ -414,6 +671,8 @@ export async function serve(profile: string, show: boolean): Promise<void> {
           code: WARNED,
           out: `⚠ Stopped: ${s.halted}. Only get, snapshot, screenshot and tab list run now. Run close to end the session.`,
         }
+      // An add-on's own check comes first, outside the deadline.
+      if (addon.before) s.said += (await addon.before(kit, s, req)) || ""
       s.until = Date.now() + limit
       const late = new Promise<never>((_, no) => {
         timer = setTimeout(no, limit, STUCK)
@@ -421,7 +680,8 @@ export async function serve(profile: string, show: boolean): Promise<void> {
       let r: Reply = { code: 0, out: await Promise.race([command(s, req), late]) }
       clearTimeout(timer)
       r.out += told()
-      if (!s.halted && s.current && !s.current.isClosed()) {
+      if (addon.after) r = await addon.after(kit, s, req, r.out)
+      if (!addon.noWarnings && !s.halted && s.current && !s.current.isClosed()) {
         // The last navigation's status counts only while the tab is still at that address.
         const nav = status.get(s.current)
         const here = nav && nav.url.split("#")[0] === s.current.url().split("#")[0] ? nav : undefined
@@ -439,6 +699,13 @@ export async function serve(profile: string, show: boolean): Promise<void> {
       }
       return await masked(s, { ...r, out: s.said + r.out })
     } catch (e) {
+      if (e !== STUCK && addon.failed) {
+        const r = await addon.failed(kit, s, req, e, s.said)
+        if (r) {
+          s.after = null
+          return await masked(s, r)
+        }
+      }
       s.after = null
       if (e !== STUCK) return await masked(s, { code: 1, out: s.said + "✗ " + why(e) + told() })
       const alive =
@@ -452,13 +719,25 @@ export async function serve(profile: string, show: boolean): Promise<void> {
         ]))
       if (s.current && !alive) dead.set(s.current, "stopped answering")
       log(`${s.name} ${a[0]}: no answer${alive ? "" : ", tab stuck"}`)
+      const secs = Math.round(limit / 1000)
+      if (!alive && !(await answers())) {
+        setTimeout(restart, 100)
+        return {
+          code: 1,
+          out: say(
+            "restarting",
+            { secs },
+            `✗ No answer in ${secs} seconds, and the browser could not run a blank tab either, so it is starting again. The next command reopens this session at its last address.`,
+          ),
+        }
+      }
       return {
         code: 1,
         out:
-          `✗ No answer in ${Math.round(limit / 1000)} seconds, so the command was dropped. ` +
+          `✗ No answer in ${secs} seconds, so the command was dropped. ` +
           (alive
             ? "The page still answers."
-            : "The tab is stuck: the next command opens a fresh one at the same address."),
+            : say("stuck", {}, "The tab is stuck: the next command opens a fresh one at the same address.")),
       }
     } finally {
       clearTimeout(timer)
@@ -478,6 +757,8 @@ export async function serve(profile: string, show: boolean): Promise<void> {
     const t = { timeout: 10000 }
     const file = (f: string) => path.resolve(s.cwd || "/", f)
     const text = rest.slice(1).join(" ")
+    const own = addon.commands?.[cmd]
+    if (own) return own(kit, s, p, rest, req)
     switch (cmd) {
       case "open":
       case "goto":
@@ -626,6 +907,8 @@ export async function serve(profile: string, show: boolean): Promise<void> {
       case "network":
         return network(p, rest, file)
       case "errors":
+        if (addon.debugErrors && !s.debug)
+          return "(no errors kept: this session was not started with --debug. Run any command with --debug to start keeping them.)"
         if (rest[0] === "clear") {
           s.errors = []
           return "✓ Cleared the errors"
@@ -669,6 +952,41 @@ export async function serve(profile: string, show: boolean): Promise<void> {
       }
       case "set":
         return set(s, p, rest)
+      case "init": {
+        if (!fresh)
+          throw new Error(say("init-shared", {}, "init is for the fresh browser, whose sessions are their own."))
+        if (!rest[0]) throw new Error("init <file.js>")
+        const source = fs.readFileSync(file(rest[0]), "utf8")
+        s.inits.push(source)
+        await s.context.addInitScript(source)
+        return `✓ Runs in each page from the next one opened (${s.inits.length} in this session)`
+      }
+      // Brings a Playwright storage state into this session: its cookies, then each origin's localStorage. The file is
+      // read here, never printed.
+      case "import": {
+        if (!rest[0]) throw new Error("import <storage-state.json>")
+        const state = JSON.parse(fs.readFileSync(file(rest[0]), "utf8"))
+        await p
+          .context()
+          .addCookies((state.cookies || []).map((c: any) => ({ ...c, expires: c.expires > 0 ? c.expires : -1 })))
+        let kept = 0
+        const stores = (state.origins || []).filter((o: any) => o.localStorage?.length)
+        for (const o of stores) {
+          const q = await p.context().newPage()
+          try {
+            await q.goto(o.origin, { waitUntil: "domcontentloaded", timeout: 20000 })
+            await q.evaluate((items: { name: string; value: string }[]) => {
+              for (const i of items) localStorage.setItem(i.name, i.value)
+            }, o.localStorage)
+            kept++
+          } catch {
+            /* a site that would not load keeps its storage out */
+          } finally {
+            await q.close()
+          }
+        }
+        return `✓ ${state.cookies?.length || 0} cookies, ${kept} of ${stores.length} sites' storage`
+      }
       case "tab":
         return tab(s, p, rest)
       case "signin":
@@ -698,25 +1016,39 @@ export async function serve(profile: string, show: boolean): Promise<void> {
       }
       default:
         throw new Error(
-          `Unknown command: ${cmd}.${nearVerb(cmd) ? ` Did you mean ${nearVerb(cmd)}?` : ""} Run pagehand help.`,
+          `Unknown command: ${cmd}.${nearVerb(cmd) ? ` Did you mean ${nearVerb(cmd)}?` : ""} Run ${NAME()} help.`,
         )
     }
   }
 
   async function set(s: Session, p: Page, [what, ...v]: string[]) {
     if (what === "viewport") {
-      const [width, height] = [Number(v[0]), Number(v[1])]
-      if (!width || !height) throw new Error("set viewport <width> <height>")
-      for (const q of s.context.pages()) await q.setViewportSize({ width, height })
+      const [width, height, scale] = [Number(v[0]), Number(v[1]), Number(v[2] || s.view.scale)]
+      if (!width || !height) throw new Error("set viewport <width> <height> [scale]")
+      const rescale = scale !== s.view.scale
+      s.view = { width, height, scale }
+      if (!rescale) {
+        for (const q of s.context.pages()) await q.setViewportSize({ width, height })
+        return "✓ Done"
+      }
+      if (!fresh) throw new Error(say("scale-shared", {}, "Only the fresh browser changes scale."))
+      // Scale is fixed when a context is made, so a new one takes the old one's cookies and storage and reopens its page.
+      const url = p.url(),
+        state = await s.context.storageState()
+      await s.context.close()
+      await context(s, state)
+      if (url !== "about:blank") await go(s, await page(s), url)
       return "✓ Done"
     }
     if (what === "media") {
-      const colorScheme = (v.find((x) => x === "dark" || x === "light") as "dark" | "light") || null
-      const reducedMotion = v.includes("reduced-motion") ? ("reduce" as const) : null
-      for (const q of s.context.pages()) await q.emulateMedia({ colorScheme, reducedMotion })
+      const colorScheme = (v.find((x) => x === "dark" || x === "light") as "dark" | "light") || undefined
+      const reducedMotion = v.includes("reduced-motion") ? ("reduce" as const) : undefined
+      s.media = { colorScheme, reducedMotion }
+      for (const q of s.context.pages())
+        await q.emulateMedia({ colorScheme: colorScheme || null, reducedMotion: reducedMotion || null })
       return "✓ Done"
     }
-    throw new Error("set viewport <width> <height> | set media [light|dark] [reduced-motion]")
+    throw new Error("set viewport <width> <height> [scale] | set media [light|dark] [reduced-motion]")
   }
 
   async function tab(s: Session, p: Page, [op, arg]: string[]) {

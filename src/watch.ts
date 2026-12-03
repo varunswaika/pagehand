@@ -2,6 +2,7 @@
 // and its dialogs, which are answered at once so they never hold the page.
 import fs from "node:fs"
 import type { Page, Request } from "playwright"
+import { addon } from "./addon.ts"
 import type { Session } from "./session.ts"
 
 /** Document and data requests in flight, with when each began, for the settle after an action. */
@@ -70,10 +71,13 @@ export function listen(p: Page, owner: () => Session | undefined): void {
     s.errors.push(`${clock()} ${s.tab(p)} ${text.replace(/\s+/g, " ").slice(0, 400)}`)
     if (s.errors.length > 100) s.errors.shift()
   }
-  p.on("pageerror", (e) => error("uncaught " + String(e.message || e).split("\n")[0]))
-  p.on("console", (m) => {
-    if (m.type() === "error" || m.type() === "assert") error("console.error " + m.text())
-  })
+  // With debugErrors, errors are heard over CDP, and only for a session that asked (see debugOn in server.ts).
+  if (!addon.debugErrors) {
+    p.on("pageerror", (e) => error("uncaught " + String(e.message || e).split("\n")[0]))
+    p.on("console", (m) => {
+      if (m.type() === "error" || m.type() === "assert") error("console.error " + m.text())
+    })
+  }
   // A dialog is answered as dialog accept or dismiss said for the next command, else a page asking to be left is left,
   // and anything else is dismissed. The command that met it says so.
   p.on("dialog", async (d) => {

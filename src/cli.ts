@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // pagehand: the command. Reads the flags, then hands the command to the profile's server (see server.ts).
 import fs from "node:fs"
+import { fileURLToPath } from "node:url"
+import { addon } from "./addon.ts"
 import { profiles, send, status } from "./client.ts"
 import { HELP } from "./help.ts"
 import { stats } from "./runlog.ts"
@@ -12,9 +14,11 @@ function fail(msg: string, code = 1): never {
   process.exit(code)
 }
 
-async function main(argv: string[]) {
+export async function main(argv: string[]) {
   // Only the server loads Playwright, so each command starts quickly.
   if (argv[0] === "__serve") return (await import("./server.ts")).serve(argv[1], argv[2] === "show")
+  // A launcher's add-on may run the command line its own way.
+  if (addon.cli) return addon.cli(argv)
   let profile: string | undefined,
     session = process.env.PAGEHAND_SESSION || "default",
     show = false,
@@ -60,4 +64,6 @@ async function main(argv: string[]) {
   process.exit(r.code)
 }
 
-main(process.argv.slice(2)).catch((e) => fail("✗ " + (e?.message || e)))
+// Run as the command, not loaded by a launcher.
+if (import.meta.main ?? (!!process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)))
+  main(process.argv.slice(2)).catch((e) => fail("✗ " + (e?.message || e)))

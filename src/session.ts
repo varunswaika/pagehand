@@ -68,4 +68,10 @@ export interface Session extends Pointer {
   errors: string[]
   /** The tab's id, t1, t2 and so on. */
   tab: (p: Page) => string
+  /** On the shared profile: the context's view and scale, its media, and the scripts init added, kept for a new context. */
+  view: { width: number; height: number; scale: number }
+  media: { colorScheme?: "light" | "dark"; reducedMotion?: "reduce" }
+  inits: string[]
+  /** A command asked for --debug, so the session keeps its page errors. */
+  debug: boolean
 }
