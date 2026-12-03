@@ -21,8 +21,10 @@ The tests start real browsers, one test file at a time. Each file gets its own `
 - `src/cli.ts` reads the flags; `src/client.ts` finds or starts the server and sends the command.
 - `src/server.ts` holds the browser, the sessions, the waiting line, the idle and memory limits, and the page commands.
 - `src/signin.ts`, `src/vault.ts` and `src/passkey.ts` are the vault sign-in.
-- `src/warn.ts` spots warning pages; `src/mask.ts` hides secret fields; `src/snapshot.ts` makes the `@ref` snapshot.
-- `tests/site.ts` is the fake site the tests drive; `tests/fake-vault.ts` stands in for `rbw` and `bw`.
+- `src/warn.ts` spots warning pages; `src/mask.ts` hides secret fields.
+- `src/snapshot.ts` parses the `@ref` snapshot; `src/look.ts` takes it, finds refs again after a redraw, and writes each action's receipt.
+- `src/forms.ts` is `select` and `fill-form`; `src/read.ts` the `get` verbs; `src/watch.ts` dialogs, requests and page errors; `src/annotate.ts` the labelled screenshot; `src/runlog.ts` the run log and `stats`.
+- `tests/site.ts` is the fake site the tests drive (`/actions` for the receipts and read verbs); `tests/fake-vault.ts` stands in for `rbw` and `bw`.
 
 ## Release
 

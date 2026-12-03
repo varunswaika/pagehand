@@ -14,7 +14,7 @@ async function view(p: Page) {
   return p.viewportSize() || p.evaluate(() => ({ width: innerWidth, height: innerHeight }))
 }
 
-async function glide(s: Pointer, p: Page, x: number, y: number) {
+export async function glide(s: Pointer, p: Page, x: number, y: number) {
   const from = s.mouse || { x: rnd(200, 600), y: rnd(150, 400) }
   const mid = { x: (from.x + x) / 2 + rnd(-60, 60), y: (from.y + y) / 2 + rnd(-40, 40) }
   const steps = Math.max(6, Math.min(30, Math.round(Math.hypot(x - from.x, y - from.y) / 30)))

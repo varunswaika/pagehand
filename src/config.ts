@@ -2,7 +2,8 @@
 //   config:   $XDG_CONFIG_HOME/pagehand/config.json
 //   profiles: $XDG_DATA_HOME/pagehand/profiles/<name>
 //   sockets:  $XDG_RUNTIME_DIR/pagehand (or the temp folder), with one log per browser
-// PAGEHAND_HOME puts all three in one folder, which the tests use.
+//   run log:  $XDG_STATE_HOME/pagehand/runs, one file a day
+// PAGEHAND_HOME puts all four in one folder, which the tests use.
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -45,6 +46,10 @@ export const CONFIG_FILE = home
 export const PROFILES = home
   ? path.join(home, "profiles")
   : path.join(xdg("XDG_DATA_HOME", ".local/share"), "pagehand", "profiles")
+/** One line a command, for pagehand stats: never an argument or the page's words. */
+export const RUNS = home
+  ? path.join(home, "runs")
+  : path.join(xdg("XDG_STATE_HOME", ".local/state"), "pagehand", "runs")
 export const RUN = home
   ? path.join(home, "run")
   : process.env.XDG_RUNTIME_DIR

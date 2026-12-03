@@ -75,6 +75,18 @@ test("password and code fields read •••• in every answer", async () => {
     .join("\n")
   for (const secret of ["Typed-Secret-1!", "482913", "Framed-Secret-77", "Shadow-Secret-55", '"ab"'])
     assert.ok(!said.includes(secret), `${secret} came out:\n${said}`)
+  // A field the page shows as text after it held a password stays a secret, in the snapshot and in what changed.
+  const shown = [
+    await h.run(S, m, "click", "text=Show password"),
+    await h.run(S, m, "snapshot"),
+    await h.run(S, m, "get", "value", "input[name=pw]"),
+    await h.run(S, m, "eval", "document.querySelector('input[name=pw]').type"),
+    await h.run(S, m, "eval", "JSON.stringify(JSON.stringify(document.querySelector('input[name=pw]').value))"),
+  ]
+    .map((r) => r.all)
+    .join("\n")
+  assert.match(shown, /"text"/, "the page did not show the password")
+  assert.ok(!shown.includes("Typed-Secret-1!"), `the shown password came out:\n${shown}`)
   assert.match(said, /Password" [^\n]*: ••••/)
   assert.match(said, /Short" [^\n]*: ••••/)
   assert.ok(said.includes("person@example.test") && said.includes("plain words"), "plain fields read as they are")

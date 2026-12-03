@@ -8,7 +8,10 @@ import { near } from "../src/config.ts"
 import { hide, mask } from "../src/mask.ts"
 import { rawId } from "../src/passkey.ts"
 import { takeLock } from "../src/server.ts"
-import { format, isRef } from "../src/snapshot.ts"
+import { fit } from "../src/forms.ts"
+import { nearVerb } from "../src/runlog.ts"
+import { diffLines, isRef, parse, show } from "../src/snapshot.ts"
+import { bare } from "../src/watch.ts"
 import { pick, type Item } from "../src/vault.ts"
 import { warning } from "../src/warn.ts"
 
@@ -17,13 +20,16 @@ test("mask hides long values anywhere, short ones only as a field's value", () =
   assert.equal(mask('a "b\\"c" d', ['b"c']), 'a "••••" d')
   assert.equal(mask('- textbox "Pin" [ref=e2]: ab\nabout', ["ab"]), '- textbox "Pin" [ref=e2]: ••••\nabout')
   assert.equal(mask("about", ["ab"]), "about")
+  assert.equal(mask('+ textbox "Pin" [ref=e2]*: ab', ["ab"]), '+ textbox "Pin" [ref=e2]*: ••••')
+  // An eval that returns JSON.stringify of the page's values: the password is escaped twice.
+  assert.equal(mask(JSON.stringify(JSON.stringify(['pa"ss'])), ['pa"ss']), JSON.stringify(JSON.stringify(["••••"])))
 })
 
 test("hide scrubs secrets from errors", () => {
   assert.equal(hide("bad pw hunter22 for tester", ["hunter22", ""]), "bad pw [hidden] for tester")
 })
 
-test("format keeps refs, and -i keeps only what acts", () => {
+test("parse keeps refs, roles and names, and -i keeps only what acts", () => {
   const raw = [
     "- generic [ref=f2e1]:",
     '  - heading "Form" [level=1] [ref=f2e2]',
@@ -32,16 +38,36 @@ test("format keeps refs, and -i keeps only what acts", () => {
     '  - link "Next" [ref=f2e5] [cursor=pointer]:',
     "    - /url: /form?next=1",
   ].join("\n")
-  const all = format(raw, false)
-  assert.equal(all.prefix, "f2")
-  assert.deepEqual([...all.refs], ["e1", "e2", "e3", "e4", "e5"])
-  assert.match(all.text, /^ {2}- heading "Form" \[level=1\] \[ref=e2\]$/m)
-  const acts = format(raw, true)
-  assert.equal(
-    acts.text,
-    '- textbox "Name" [ref=e3]\n- button "Greet" [ref=e4]\n- link "Next" [ref=e5] /url: /form?next=1',
+  const items = parse(raw)
+  assert.deepEqual(
+    items.map((i) => i.ref),
+    ["e1", "e2", "e3", "e4", "e5"],
   )
-  assert.ok(isRef("@e3") && isRef("e3") && !isRef("#e3"))
+  assert.equal(show(items[1], false), '  - heading "Form" [level=1] [ref=e2]')
+  assert.deepEqual(
+    items.filter((i) => i.act).map((i) => show(i, true)),
+    ['- textbox "Name" [ref=e3]', '- button "Greet" [ref=e4]', '- link "Next" [ref=e5] /url: /form?next=1'],
+  )
+  assert.deepEqual([items[2].role, items[2].name], ["textbox", "Name"])
+  assert.deepEqual(parse('- button "Go" [ref=e2] [box=1,2,30,40]')[0].box, [1, 2, 30, 40])
+  assert.ok(isRef("@e3") && isRef("e3") && isRef("f2e3") && !isRef("#e3"))
+})
+
+test("diffLines counts repeats", () => {
+  assert.deepEqual(diffLines(["a", "b", "b"], ["b", "c"]), { added: ["c"], gone: ["a", "b"] })
+})
+
+test("fit picks one option, or says which tie", () => {
+  assert.equal(fit(["Red", "Green", "Blue"], "green"), 1)
+  assert.equal(fit(["He/him", "She/her"], "she"), 1)
+  assert.equal(fit(["Red"], "blue"), -1)
+  assert.throws(() => fit(["Apple pie", "Apple tart"], "apple"), /matches 2 options/)
+})
+
+test("a wrong verb gets the nearest, and addresses keep only their query's keys", () => {
+  assert.equal(nearVerb("clik"), "click")
+  assert.equal(nearVerb("find"), "snapshot -i, then click @eN")
+  assert.equal(bare("https://a.test/p?token=abc&q=1&q=2"), "https://a.test/p?token&q")
 })
 
 test("warning sees 429s, check pages and warning words, not an article", () => {

@@ -1,0 +1,368 @@
+// Looking at the page and acting on it. One read of the aria tree serves snapshot, refs, receipts and labelled
+// screenshots. An action answers with what came of it: the field read back, then a new tab, a download, a new page, or
+// the lines of the page that changed.
+import type { Locator, Page } from "playwright"
+import { pause } from "./human.ts"
+import { mask, SECRET_FIELDS } from "./mask.ts"
+import type { Session, Shown } from "./session.ts"
+import { ACTS, diffLines, isRef, lineOf, parse, prefixOf, refsIn, said, show, type Item } from "./snapshot.ts"
+import { flights } from "./watch.ts"
+
+/**
+ * Which document a tab shows: a load makes a new one, a pushState keeps it. The time the document began is its own, and
+ * reading it leaves nothing in the page. "" means the page did not say.
+ */
+export function docOf(p: Page): Promise<string> {
+  return Promise.race([p.evaluate(() => String(performance.timeOrigin)).catch(() => ""), pause(3000).then(() => "")])
+}
+
+/** The values of the page's password and code fields, in every frame. */
+export async function secrets(p: Page): Promise<string[]> {
+  const each = p.frames().map((f) => f.evaluate(SECRET_FIELDS).catch(() => [] as string[]))
+  const found = await Promise.race([Promise.all(each), pause(3000).then(() => null)])
+  if (!found)
+    throw new Error("The page did not say which of its fields are passwords in 3 seconds, so its answer is held back.")
+  return (found as string[][]).flat()
+}
+
+export interface Look {
+  /** The part asked for, or the whole page. */
+  items: Item[]
+  all: Item[]
+  lines: string[]
+}
+
+/**
+ * A look at the page. Each password value is masked as it is read, so a diff line can't carry one after its field is
+ * gone. It makes the page's refs current: an element keeps its ref while it lives, so earlier refs still work. A part is
+ * read first and the whole page last, as each look replaces the refs the page answers to.
+ */
+export async function snap(s: Session, p: Page, o: { boxes?: boolean; scope?: Locator | null } = {}): Promise<Look> {
+  const hidden = await secrets(p),
+    doc = await docOf(p)
+  if (s.refPage !== p || (doc && s.refDoc !== doc))
+    Object.assign(s, { refPage: p, refDoc: doc, refInfo: new Map(), known: new Set(), seen: null, after: null })
+  if (!s.refDoc) s.refDoc = doc
+  const part = o.scope ? await o.scope.ariaSnapshot({ mode: "ai", timeout: 15000 }) : ""
+  const raw = await p.ariaSnapshot({ mode: "ai", timeout: 15000, ...(o.boxes ? { boxes: true } : {}) })
+  s.prefix = prefixOf(raw)
+  const read = (text: string) => parse(mask(s.prefix ? text.split(`[ref=${s.prefix}e`).join("[ref=e") : text, hidden))
+  const all = read(raw),
+    count = new Map<string, number>(),
+    id = (i: Item) => i.role + "\n" + i.name
+  for (const i of all) if (i.ref) count.set(id(i), (count.get(id(i)) || 0) + 1)
+  for (const i of all) if (i.ref) s.refInfo.set(i.ref, { role: i.role, name: i.name, uniq: count.get(id(i)) === 1 })
+  return { items: o.scope ? read(part) : all, all, lines: all.map(lineOf) }
+}
+
+/** A ref as its role and name, for answers: button "Save" (e5). Anything else as given. */
+export function label(s: Session, sel: string): string {
+  const ref = sel.replace(/^@/, ""),
+    i = isRef(sel) && s.refInfo.get(ref)
+  if (!i) return sel
+  return `${i.role}${i.name ? ` "${i.name.length > 60 ? i.name.slice(0, 60) + "…" : i.name}"` : ""} (${ref})`
+}
+
+/** snapshot [-i] [--diff] [-s <sel>] [--max <chars>]. Refs to act on that are new since the last look are marked *. */
+export async function snapshot(s: Session, p: Page, rest: string[]): Promise<string> {
+  const at = (f: string) => {
+    const i = rest.indexOf(f)
+    return i >= 0 ? rest[i + 1] : undefined
+  }
+  const interactive = rest.includes("-i") || rest.includes("--interactive"),
+    sel = at("-s") || at("--selector"),
+    max = Number(at("--max")) || 0
+  const r = await snap(s, p, { scope: sel ? await find(s, p, sel) : null })
+  const mark = (i: Item) => {
+    const line = show(i, interactive)
+    return s.seen && s.known.size && i.act && !s.known.has(i.ref)
+      ? line.replace(`[ref=${i.ref}]`, `[ref=${i.ref}]*`)
+      : line
+  }
+  const lines = (items: Item[]) => (interactive ? items.filter((i) => i.act) : items).map(mark)
+  let out: string,
+    shown = r.items
+  if (rest.includes("--diff") && s.seen) {
+    let { added, gone } = diffLines(s.seen, r.lines)
+    const keep = (l: string) => said(l) && (!interactive || (/\[ref=\w+\]/.test(l) && ACTS.test(l)))
+    added = added.filter(keep)
+    gone = gone.filter(keep)
+    if (!added.length && !gone.length) out = "(No change since the last snapshot.)"
+    else if (added.length + gone.length > Math.max(r.lines.length, s.seen.length) / 2)
+      out = "(Most of the page changed, so here is all of it.)\n" + lines(r.all).join("\n")
+    else {
+      out = [...gone.map((l) => "- " + l), ...added.map((l) => "+ " + l)].join("\n")
+      const now = refsIn(added)
+      shown = r.all.filter((i) => now.includes(i.ref))
+    }
+  } else
+    out =
+      (rest.includes("--diff") ? "(No earlier snapshot of this page, so here is all of it.)\n" : "") +
+      (lines(r.items).join("\n") || "(no interactive elements)")
+  for (const i of shown) if (i.act) s.known.add(i.ref)
+  s.after = r.lines
+  if (!sel) s.seen = r.lines
+  if (max && out.length > max)
+    out =
+      out.slice(0, max) +
+      `\n… (cut at ${max} of ${out.length} characters. Narrow it: snapshot -i, or snapshot -s <sel>.)`
+  return out
+}
+
+/**
+ * The element a selector names. A ref the page has redrawn (a new element in its place) is found again by role and name
+ * when it was named and one of a kind; anything else fails at once with what the page holds now, not after a wait.
+ */
+export async function find(s: Session, p: Page, sel: string): Promise<Locator> {
+  if (!sel) throw new Error("Which element? Give @eN from snapshot, a CSS selector, text=… or role=….")
+  if (!isRef(sel)) return p.locator(sel).first()
+  const ref = sel.replace(/^@/, ""),
+    info = s.refInfo.get(ref)
+  if (!info) throw new Error(`Unknown ref: ${ref}. No snapshot of this page named it. Take a snapshot first.`)
+  if (s.refPage !== p) throw new Error(`${ref} is from another tab. Take a snapshot here.`)
+  const doc = await docOf(p)
+  if (doc && s.refDoc && doc !== s.refDoc)
+    throw new Error(`${ref} is from an earlier page: this one has loaded since. Take a snapshot.`)
+  const l = p.locator("aria-ref=" + (/^e/.test(ref) ? s.prefix : "") + ref)
+  if (await l.count().catch(() => 0)) return l
+  if (info.name && info.uniq && /^e/.test(ref)) {
+    const again = p.getByRole(info.role as any, { name: info.name, exact: true })
+    if ((await again.count().catch(() => 0)) === 1) {
+      s.notes.push(`(${ref} was redrawn; found it again by role and name.)`)
+      return again
+    }
+  }
+  const now = (await snap(s, p).catch(() => null))?.all.filter((i) => i.ref && i.role === info.role).slice(0, 5) || []
+  throw new Error(
+    `${ref} is gone: the page redrew or hid it. Take a snapshot.` +
+      (now.length
+        ? ` Its kind (${info.role}) now: ${now.map((i) => i.ref + (i.name ? ` "${i.name.slice(0, 40)}"` : "")).join(", ")}.`
+        : ""),
+  )
+}
+
+/** A locator that finds the same field again after a redraw: by role and name for a named ref, else as given. */
+export function again(s: Session, p: Page, sel: string, l: Locator): Locator {
+  const i = isRef(sel) && s.refInfo.get(sel.replace(/^@/, ""))
+  return i && i.name && i.uniq && /^@?e/.test(sel) ? p.getByRole(i.role as any, { name: i.name, exact: true }) : l
+}
+
+/** What a field shows now. A password or one-time-code field, now or once, gives its length only. */
+export function shows(l: Locator): Promise<Shown> {
+  return l.evaluate(
+    (e: any) => {
+      const key = Symbol.for("pagehand.secret") as any
+      if (!(window as any)[key]) Object.defineProperty(window, key, { value: new WeakSet() })
+      const once = (window as any)[key] as WeakSet<Element>
+      if (
+        e.type === "password" ||
+        /(^|\s)(current-password|new-password|one-time-code)(\s|$)/i.test(e.getAttribute("autocomplete") || "")
+      )
+        once.add(e)
+      const secret = once.has(e)
+      const words = (x: any) => (x.innerText || x.textContent || "").trim().replace(/\s+/g, " ")
+      let v =
+        e.tagName === "SELECT"
+          ? [...e.selectedOptions].map((o: any) => o.label.trim()).join(", ")
+          : /^(INPUT|TEXTAREA)$/.test(e.tagName)
+            ? String(e.value)
+            : words(e)
+      // A custom dropdown's box is often empty, with the choice shown beside it: read the nearest words around it.
+      if (!v && !secret && e.getAttribute("role") === "combobox")
+        for (let a = e.parentElement, i = 0; a && i < 4 && !v; a = a.parentElement, i++) {
+          const t = words(a)
+          if (t.length < 200) v = t
+          else break
+        }
+      const box = e.tagName === "INPUT" && /^(checkbox|radio)$/.test(e.type)
+      return {
+        secret,
+        value: secret ? "" : v,
+        length: v.length,
+        checked: box ? e.checked : e.hasAttribute("aria-checked") ? e.getAttribute("aria-checked") === "true" : null,
+        box: box || /^(checkbox|radio|switch|menuitemcheckbox)$/.test(e.getAttribute("role") || ""),
+      }
+    },
+    null,
+    { timeout: 3000 },
+  )
+}
+
+export const reads = (v: Shown) =>
+  v.secret
+    ? `set, ${v.length} characters`
+    : v.box && v.checked !== null
+      ? v.checked
+        ? "checked"
+        : "not checked"
+      : JSON.stringify(v.value.length > 200 ? v.value.slice(0, 200) + "…" : v.value)
+
+/**
+ * The last ten fields written on this page are checked again after each later action: a page that redraws its form can
+ * put back the old value after the fill said it was done.
+ */
+export function remember(s: Session, p: Page, doc: string, name: string, loc: Locator, v: Shown) {
+  s.fills = s.fills
+    .filter((f) => f.name !== name)
+    .concat({ p, doc, name, loc, v })
+    .slice(-10)
+}
+async function recheck(s: Session, p: Page): Promise<string[]> {
+  const doc = await docOf(p),
+    out: string[] = []
+  s.fills = s.fills.filter((f) => f.p === p && f.doc === doc)
+  for (const f of [...s.fills]) {
+    if ((await f.loc.count().catch(() => 0)) !== 1) continue
+    const v = await shows(f.loc).catch(() => null)
+    if (!v || (v.secret ? v.length === f.v.length : v.box ? v.checked === f.v.checked : v.value === f.v.value)) continue
+    s.fills.splice(s.fills.indexOf(f), 1)
+    out.push(
+      f.v.secret && !v.secret
+        ? `⚠ ${f.name} changed since it was set (a password: its value is not shown).`
+        : !v.secret && !v.box && v.value === ""
+          ? `(${f.name} is empty now: the page took what was typed, or dropped it.)`
+          : `⚠ ${f.name} now reads ${reads(v)}, not the ${reads(f.v)} you gave it.`,
+    )
+  }
+  return out
+}
+
+/** Resolves once the page's elements have not changed for ms, or at cap. */
+function still(p: Page, cap: number) {
+  return p.evaluate(
+    ([ms, cap]) =>
+      new Promise((ok) => {
+        let t: any = 0
+        const done = () => {
+          o.disconnect()
+          clearTimeout(t)
+          clearTimeout(c)
+          ok(true)
+        }
+        const o = new MutationObserver(() => {
+          clearTimeout(t)
+          t = setTimeout(done, ms)
+        })
+        o.observe(document, {
+          subtree: true,
+          childList: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: [
+            "aria-expanded",
+            "aria-hidden",
+            "hidden",
+            "disabled",
+            "aria-selected",
+            "aria-checked",
+            "aria-pressed",
+            "open",
+          ],
+        })
+        t = setTimeout(done, ms)
+        const c = setTimeout(done, cap)
+      }),
+    [150, cap],
+  )
+}
+
+/**
+ * The settle after an action: 100 ms for a navigation to start, the page's own document and data requests begun since
+ * the action, then 150 ms with no change to its elements. Three seconds at most.
+ */
+export async function quiet(p: Page, since: number) {
+  const end = Date.now() + 3000,
+    left = () => Math.max(1, end - Date.now())
+  await pause(100)
+  while (Date.now() < end && [...(flights.get(p)?.values() || [])].some((t) => t >= since)) await pause(50)
+  for (let i = 0; i < 2 && Date.now() < end; i++) {
+    await p.waitForLoadState("domcontentloaded", { timeout: left() }).catch(() => {})
+    if (await still(p, left()).catch(() => false)) break
+  }
+}
+
+/**
+ * An action and what came of it: the action, a settle, the field read back, then new tabs, downloads, a navigation, or
+ * the page's lines that changed (inline when eight or fewer). Once the action has run, nothing here fails it.
+ */
+export async function receipt(
+  s: Session,
+  p: Page,
+  what: string | (() => string),
+  act: () => Promise<unknown>,
+  o: { field?: Locator; sel?: string } = {},
+): Promise<string> {
+  const say = () => "✓ " + (typeof what === "function" ? what() : what)
+  const doc0 = await docOf(p)
+  const base =
+    (s.refPage === p && doc0 && s.refDoc === doc0 && s.after) ||
+    (await Promise.race([snap(s, p).then((r) => r.lines), pause(5000).then(() => null)]).catch(() => null))
+  const url0 = p.url(),
+    pages0 = new Set(s.context.pages()),
+    since = Date.now(),
+    loads: string[] = []
+  const onDownload = (d: { suggestedFilename: () => string }) => loads.push(d.suggestedFilename())
+  p.on("download", onDownload)
+  try {
+    await act()
+  } catch (e) {
+    p.off("download", onDownload)
+    throw e
+  }
+  const after = async () => {
+    await quiet(p, since)
+    if (p.isClosed()) return say() + " → the tab closed"
+    let head = say()
+    const lines: string[] = [],
+      doc = await docOf(p)
+    for (const q of s.context.pages())
+      if (!pages0.has(q)) lines.push(`→ new tab ${s.tab(q)}: ${q.url()} (tab ${s.tab(q)} goes to it)`)
+    for (const d of loads) lines.push(`→ download ${d} (download <sel> saves one)`)
+    if (doc && doc0 && doc !== doc0)
+      return [head + ` → now at "${await p.title().catch(() => "")}"`, "  " + p.url(), ...lines].join("\n")
+    const now = await snap(s, p).catch(() => null)
+    const { field, sel = "" } = o
+    if (field) {
+      const loc = again(s, p, sel, field)
+      const v = (await loc.count().catch(() => 0)) === 1 ? await shows(loc).catch(() => null) : null
+      if (v) {
+        head += `: reads ${reads(v)}`
+        remember(s, p, doc, label(s, sel), loc, v)
+      } else head += ": the field is gone from the page now"
+    }
+    if (now && base) {
+      let { added, gone } = diffLines(base, now.lines)
+      // The field's own line is what it reads, said above, under its ref or, redrawn, its role and name.
+      const ref = sel.replace(/^@/, ""),
+        info = field && isRef(sel) && s.refInfo.get(ref)
+      const mine = (l: string) =>
+        !!info &&
+        (l.includes(`[ref=${ref}]`) ||
+          (!!info.name && info.uniq && l.startsWith(`${info.role} ${JSON.stringify(info.name)} [`)))
+      added = added.filter((l) => said(l) && !mine(l))
+      gone = gone.filter((l) => said(l) && !mine(l))
+      const n = added.length + gone.length
+      if (!n) head += field ? "" : " → no change"
+      else if (n <= 8) {
+        head += field ? " → also changed:" : " → page changed:"
+        lines.unshift(...gone.map((l) => "  - " + l), ...added.map((l) => "  + " + l))
+        if (s.seen === base) s.seen = now.lines
+        for (const r of refsIn(added)) s.known.add(r)
+      } else head += ` → page changed: ${added.length} lines new, ${gone.length} gone (snapshot --diff lists them)`
+      s.after = now.lines
+    }
+    if (p.url() !== url0) lines.push(`→ address now ${p.url()}`)
+    lines.push(...(await recheck(s, p)))
+    return [head, ...lines].join("\n")
+  }
+  try {
+    return await Promise.race([
+      after(),
+      pause(8000).then(() => say() + " (the page was still busy after 8 s, so no receipt: snapshot shows it)"),
+    ])
+  } catch {
+    return say()
+  } finally {
+    p.off("download", onDownload)
+  }
+}

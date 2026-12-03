@@ -3,6 +3,7 @@
 import fs from "node:fs"
 import { profiles, send, status } from "./client.ts"
 import { HELP } from "./help.ts"
+import { stats } from "./runlog.ts"
 
 const VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version as string
 
@@ -41,14 +42,16 @@ async function main(argv: string[]) {
   if (!cmd || cmd === "help") return void process.stdout.write(HELP)
   if (cmd === "version") return void process.stdout.write(VERSION + "\n")
   if (cmd === "status") return void process.stdout.write((await status()) + "\n")
+  if (cmd === "stats") return void process.stdout.write(stats(Math.max(1, Number(args[1]) || 7)) + "\n")
   if (cmd === "profiles") {
     const r = await profiles(args.slice(1))
     ;(r.code ? process.stderr : process.stdout).write(r.out + "\n")
     process.exit(r.code)
   }
   if (!/^[\w.-]{1,64}$/.test(session)) fail("--session <name>: letters, digits, dots and dashes.")
-  // A script for eval can come on stdin, so it needs no quoting.
-  if (cmd === "eval" && args[1] === "--stdin") args.splice(1, args.length, fs.readFileSync(0, "utf8"))
+  // A script for eval, or fill-form's JSON, can come on stdin, so it needs no quoting.
+  if ((cmd === "eval" || cmd === "fill-form") && args[1] === "--stdin")
+    args.splice(1, args.length, fs.readFileSync(0, "utf8"))
   const r = await send({ profile, session, show, human, vault, args })
   if (r.out) (r.code === 0 || r.code === 5 ? process.stdout : process.stderr).write(r.out + "\n")
   process.exit(r.code)

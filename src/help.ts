@@ -9,10 +9,14 @@ Usage: pagehand [--profile <name>] [--session <name>] [--show] [--human] [--vaul
   --human           move, type and scroll at a person's pace.
   --vault rbw|bw    the vault command for signin and passkey (default: rbw, or "vault" in the config).
 
-Page:    open <url> | back | reload | snapshot [-i] | click <sel> | fill <sel> <text> | type <sel> <text>
-         press <key> | hover <sel> | select <sel> <value...> | upload <sel> <file...>
-         scroll [up|down|left|right] [px] | wait <ms|sel> | get url|title|text [sel] | eval <js|--stdin>
-         screenshot [sel] [path.png] [--full] | download <sel> [path]
+Page:    open <url> | back | reload | snapshot [-i] [--diff] [-s <sel>] [--max <chars>]
+         click <sel>|<x>,<y> | fill <sel> <text> | type <sel> <text> | select <sel> <option> | check|uncheck <sel>
+         fill-form '<json>'|--stdin | press <key> | hover <sel> | focus <sel> | upload <sel> <file...>
+         scroll [up|down|left|right] [px] | scroll <sel> | wait <ms|sel> | eval <js|--stdin>
+         screenshot [sel] [path.png] [--full] [--annotate] | download <sel> [path]
+Read:    url | title | get text|value|markdown|links|table [sel] | get attr <sel> <name> | get count <sel>
+         get list <rows> '{"name": ".", "link": "a@href"}' [--all] | network [words] | errors | dialog
+Dialogs: answered at once and said: alerts closed, the rest dismissed. dialog accept [text], then the action, accepts.
 Tabs:    tab [list] | tab new [url] | tab <tN> | tab close [tN]
 Look:    set viewport <w> <h> | set media [light|dark] [reduced-motion]
 Sign-in: signin [<vault item>] [url]   signs the profile in from the vault, inside the driver. The item is named, or
@@ -20,9 +24,10 @@ Sign-in: signin [<vault item>] [url]   signs the profile in from the vault, insi
            item's passkey answers a passkey step. Without --profile, the profile is named after the item.
          passkey [<vault item>] [sel]  lends the page the item's passkey for one request (sel is the button that asks).
 Ending:  close   ends your session, and stops the browser when no one else is on it.
-Other:   status | profiles | profiles add <name> | profiles remove <name> | help | version
+Other:   stats [days] | status | profiles | profiles add <name> | profiles remove <name> | help | version
 
-<sel> is @eN from the last snapshot, a CSS selector, text=Save, or role=button[name="Save"].
+<sel> is @eN from the last snapshot, a CSS selector, text=Save, or role=button[name="Save"]. An action answers with
+what came of it: the field read back, what changed on the page, a dialog, a new tab or a new page.
 Exit codes: 0 done, 1 failed, 3 the profile or a seat stayed busy, 5 a site warned (the session then only reads).
 Config: $XDG_CONFIG_HOME/pagehand/config.json. See https://github.com/varunswaika/pagehand
 `

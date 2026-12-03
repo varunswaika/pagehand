@@ -13,6 +13,33 @@ export const USER = "tester",
 const page = (title: string, body: string) =>
   `<!doctype html><html lang=en><title>${title}</title><body><h1>${title}</h1>${body}</body></html>`
 
+const ACTIONS = `<div id=form></div><button id=re>Re-render</button>
+<div role=combobox id=cb aria-controls=lb aria-expanded=false tabindex=0>Pronouns: <span id=cbv>none</span></div>
+<ul id=lb role=listbox hidden><li role=option>he/him</li><li role=option>they/them</li></ul>
+<label>Colour <select id=col><option>Red</option><option value=b>Blue</option></select></label>
+<label>Agree <input type=checkbox id=agree></label>
+<label>Email <input id=email placeholder="you@example.com"></label>
+<label>Pin <input type=password id=pin></label>
+<button id=del>Delete</button><button id=ask>Name</button><button id=oops>Break</button><p id=out></p>
+<button id=load>Load</button><p id=got></p>
+<a href="/other" target=_blank>Other tab</a> <a href="/file.txt">Get file</a>
+<table><tr><th>Name</th><th>Qty</th></tr><tr><td>Seeds</td><td>3</td></tr></table>
+<iframe srcdoc="<button onclick=&quot;this.textContent='hit'&quot;>Inner</button>"></iframe>
+<ul id=feed></ul><div style="height:600px"></div>
+<script>
+const state = { bio: 'old bio' };
+function render() { form.innerHTML = '<label>Bio <input id=bio></label> <button id=save>Save</button>'; bio.value = state.bio; save.onclick = render; }
+render(); re.onclick = render;
+cb.onclick = () => { lb.hidden = !lb.hidden; cb.setAttribute('aria-expanded', !lb.hidden); };
+for (const o of lb.children) o.onclick = () => { cbv.textContent = o.textContent; lb.hidden = true; };
+del.onclick = () => { out.textContent = confirm('Delete?') ? 'deleted' : 'kept'; };
+ask.onclick = () => { out.textContent = 'hello ' + prompt('Your name?'); };
+oops.onclick = () => { setTimeout(() => { throw new Error('page broke') }) };
+load.onclick = async () => { got.textContent = 'got ' + (await (await fetch('/data.json?q=private-words')).json()).n; };
+let n = 0; const more = () => { for (let i = 0; i < 10; i++) feed.insertAdjacentHTML('beforeend', '<li class=item><b>' + (++n) + '</b></li>'); };
+more(); addEventListener('scroll', () => { if (innerHeight + scrollY > document.body.scrollHeight - 300) setTimeout(() => n < 30 && more(), 100); });
+</script>`
+
 export interface Site {
   url: string
   state: { signedIn: boolean; coded: boolean; keyed: boolean; saved: boolean }
@@ -86,11 +113,25 @@ async function key() {
                <label>Code <input name=otp autocomplete="one-time-code"></label>
                <label>Short <input type=password name=short></label>
                <label>Note <input name=note value="plain words"></label>
+               <button onclick="document.querySelector('input[name=pw]').type = 'text'">Show password</button>
                <iframe srcdoc="<label>Inner <input type=password value='Framed-Secret-77'></label>"></iframe>
                <div id=host></div>
                <script>host.attachShadow({ mode: 'open' }).innerHTML = "<label>Shadow <input type=password value='Shadow-Secret-55'></label>"</script>`,
             ),
           )
+        // A form that redraws, a custom dropdown, dialogs, a slow fetch, a new tab, a download, a table, a list that
+        // grows as it scrolls and a frame: what each action answers with.
+        case "/actions":
+          return send(200, page("Actions", ACTIONS))
+        case "/data.json":
+          return setTimeout(() => send(200, '{"n":7}', { "content-type": "application/json" }), 500)
+        case "/other":
+          return send(200, page("Other", "other"))
+        case "/file.txt":
+          return send(200, "seeds", {
+            "content-type": "text/plain",
+            "content-disposition": 'attachment; filename="seeds.txt"',
+          })
         case "/cookie":
           return send(200, page("Cookie", ""), { "set-cookie": "kept=yes; Max-Age=3600; Path=/" })
         case "/429":

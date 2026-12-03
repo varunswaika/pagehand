@@ -12,6 +12,9 @@ The rule: a vault secret never leaves the driver. The driver is the per-profile 
 - Secrets never go into argv, environment variables, files, the clipboard or the log. They reach the page only as key presses, or through Chromium's virtual authenticator for a passkey.
 - A passkey is added to a virtual authenticator for one request, then removed. Only passkeys with a sign count of 0 are used, so the vault's counter is never moved out of step.
 - Before any answer leaves the server, the value of every password and one-time-code field on the page, in every frame and open shadow root, is replaced with `••••`. Errors raised while signing in are scrubbed of the username, password and code.
+- A field that was a password stays a secret after the page shows it as text (a "show password" button). pagehand remembers it in a set on the page's window, under a symbol, so the page can see and clear that set.
+- pagehand's scripts run in the page's own JavaScript world, as Playwright's do, so a page can watch them run.
+- `network --body` writes a response to a file readable only by your user and never prints it. Request addresses are listed with their query values cut.
 - When you use `bw`, the client passes your `BW_SESSION` to the server with each request, over the socket, so a vault unlocked after the server started still works. The server keeps it only for that request.
 - The socket and the profile folders are readable only by your user (modes 0600 and 0700).
 

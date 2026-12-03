@@ -11,9 +11,21 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Added
 
 - A hyperfine benchmark, `make bench`, with its numbers in the README.
+- Each action answers with what came of it: the field read back (flagged when the page puts an old value back), the lines that changed, a dialog, a new tab, a download or a new page. It waits for the page to settle first.
+- Refs that survive redraws: a ref the page redrew is found again by role and name, and one that is gone fails at once.
+- `select` opens custom dropdowns as well as native ones, and lists the options when none match. `check`, `uncheck` and `focus`.
+- Dialogs are answered and reported. `dialog accept [text]` or `dialog dismiss` answers the next one; `dialog` lists them.
+- `snapshot --diff` gives only what changed since the last look; new refs end in `*`.
+- `get markdown`, `get links`, `get table`, `get list <rows> <fields> [--all]`, `get attr` and `get count`; `url` and `title`.
+- `fill-form '<json>'` (or `--stdin`) fills fields by label, placeholder or name and never submits.
+- `network` lists requests and saves a response body to a private file; `errors` lists page errors.
+- `screenshot --annotate` labels each ref on the picture; `click <x>,<y>` clicks a point.
+- A run log with no arguments in it, and `pagehand stats`. A wrong command suggests the near one.
 
 ### Fixed
 
+- A password field the page switches to text is still masked.
+- A password inside a JSON string that was itself turned into JSON is masked.
 - A hidden alert or dialog no longer counts as a warning.
 
 ## [0.1.1] - 2026-11-29

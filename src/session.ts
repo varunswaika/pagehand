@@ -1,0 +1,71 @@
+// A session's state, shared by the server and the page commands: its tabs, what its last look at the page saw, the
+// fields it wrote, and the dialogs it met.
+import type { BrowserContext, Locator, Page } from "playwright"
+import type { Pointer } from "./human.ts"
+import type { WebAuthn } from "./passkey.ts"
+
+/** What a ref named when it was seen, so a ref the page redrew can be found again. */
+export interface RefInfo {
+  role: string
+  name: string
+  /** No other ref had this role and name. */
+  uniq: boolean
+}
+
+/** A field as it reads: a secret gives its length only. */
+export interface Shown {
+  secret: boolean
+  value: string
+  length: number
+  checked: boolean | null
+  box: boolean
+}
+
+export interface Dialog {
+  type: string
+  text: string
+  how: string
+  at: number
+}
+
+export interface Session extends Pointer {
+  name: string
+  cwd: string
+  context: BrowserContext
+  current: Page | null
+  ids: Map<Page, string>
+  nextId: number
+  queue: Promise<unknown>
+  last: number
+  busy: boolean
+  until: number
+  human: boolean
+  /** What a site warned with. While set, only reading commands run, until close. */
+  halted: string
+  webauthn: WebAuthn | null
+  /** Said before the next answer. */
+  said: string
+  /** Said after this command's answer: a ref found again, a dialog answered. */
+  notes: string[]
+  /** The page the refs are from, and which document it showed. */
+  refPage?: Page
+  refDoc: string
+  refInfo: Map<string, RefInfo>
+  /** After a navigation the main frame's refs come as f<N>e<M>. They are shown as e<M>, and this is the f<N>. */
+  prefix: string
+  /** Refs this session has been shown, so new ones can be marked. */
+  known: Set<string>
+  /** The page's lines at the last snapshot, for snapshot --diff. */
+  seen: string[] | null
+  /** The page's lines at the last look, for the next action's receipt. */
+  after: string[] | null
+  /** The last fields written on this page, checked again after each action. */
+  fills: { p: Page; doc: string; name: string; loc: Locator; v: Shown }[]
+  /** How the next dialog is answered, set by dialog accept or dismiss. */
+  arm: { accept: boolean; text: string | null } | null
+  dialogs: Dialog[]
+  /** Uncaught errors and console errors from this session's tabs. */
+  errors: string[]
+  /** The tab's id, t1, t2 and so on. */
+  tab: (p: Page) => string
+}

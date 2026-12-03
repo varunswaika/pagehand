@@ -5,16 +5,22 @@ import fs from "node:fs"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright"
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright"
+import { annotate } from "./annotate.ts"
 import { FRESH, loadConfig, lockOf, noteOf, profileDir, socketOf, type Config } from "./config.ts"
-import { keys, pause, press, reach, rnd, settle, wheel, type Pointer } from "./human.ts"
-import { mask, SECRET_FIELDS } from "./mask.ts"
+import { choose, fillForm } from "./forms.ts"
+import { glide, keys, pause, press, reach, rnd, settle, wheel } from "./human.ts"
+import { find, label, receipt, secrets, snapshot } from "./look.ts"
+import { mask } from "./mask.ts"
 import { treeMB } from "./memory.ts"
 import { detach, type WebAuthn } from "./passkey.ts"
+import { get } from "./read.ts"
+import { nearVerb, note, prune } from "./runlog.ts"
+import type { Session } from "./session.ts"
 import { passkey, signin } from "./signin.ts"
-import { format, isRef } from "./snapshot.ts"
 import { vaultOf } from "./vault.ts"
 import { look, siteOf, warning } from "./warn.ts"
+import { listen, network } from "./watch.ts"
 
 export interface Request {
   session: string
@@ -34,31 +40,13 @@ export interface Reply {
   last?: boolean
 }
 
-interface Session extends Pointer {
-  name: string
-  cwd: string
-  context: BrowserContext
-  current: Page | null
-  ids: Map<Page, string>
-  nextId: number
-  refs: Set<string>
-  refPage?: Page
-  prefix: string
-  queue: Promise<unknown>
-  last: number
-  busy: boolean
-  until: number
-  human: boolean
-  /** What a site warned with. While set, only reading commands run, until close. */
-  halted: string
-  webauthn: WebAuthn | null
-  said: string
-}
-
 /** Exit codes: 0 done, 1 failed, 3 the profile or a seat stayed busy, 5 a site warned. */
 export const BUSY = 3,
   WARNED = 5
-const READS = /^(get|snapshot|screenshot|tab|status|close)$/
+const READS = /^(get|snapshot|screenshot|tab|status|close|url|title|network|errors|dialog)$/
+/** After these the page is as the last receipt or snapshot saw it, so the next receipt compares with that. */
+const KEEPS =
+  /^(snapshot|get|url|title|screenshot|network|errors|dialog|click|hover|fill|type|select|upload|press|check|uncheck|status)$/
 const CLOSE = /^(close|done|stop)$/
 
 const ms = (name: string, fallback: number) => Number(process.env[name]) || fallback
@@ -143,6 +131,7 @@ export async function serve(profile: string, show: boolean): Promise<void> {
     })
     .listen(sock, () => fs.chmodSync(sock, 0o600))
   log(`started ${profile}${show ? " with a window" : ""}`)
+  prune()
 
   setInterval(sweep, ms("PAGEHAND_SWEEP_MS", 30000)).unref()
   setInterval(watch, ms("PAGEHAND_WATCH_MS", 15000)).unref()
@@ -299,8 +288,6 @@ export async function serve(profile: string, show: boolean): Promise<void> {
         current: null,
         ids: new Map(),
         nextId: 1,
-        refs: new Set(),
-        prefix: "",
         queue: Promise.resolve(),
         last,
         busy: false,
@@ -309,20 +296,38 @@ export async function serve(profile: string, show: boolean): Promise<void> {
         halted: "",
         webauthn: null,
         said: "",
+        notes: [],
+        refDoc: "",
+        refInfo: new Map(),
+        prefix: "",
+        known: new Set(),
+        seen: null,
+        after: null,
+        fills: [],
+        arm: null,
+        dialogs: [],
+        errors: [],
+        tab: (p: Page): string => tabId(made, p),
       }
+      const made: Session = s
       sessions.set(name, s)
     }
     const ses = s
     ses.cwd = req.cwd
     ses.human = !!req.human
-    const note = req.show && !show ? `\n  (${profile} is open without a window. Run close, then --show.)` : ""
+    const shown = req.show && !show ? `\n  (${profile} is open without a window. Run close, then --show.)` : ""
+    const began = Date.now()
     const job = ses.queue.then(() => run(ses, req))
     ses.queue = job.catch(() => {})
     const r = await job
-    return { ...r, out: queued + r.out + note }
+    note(profile, name, args[0], r.code, began, r.out)
+    return { ...r, out: queued + r.out + shown }
   }
 
+  // The session that holds each tab now, for what the tab does between commands: a dialog, an error.
+  const owner = new WeakMap<Page, Session>()
   function tabId(s: Session, p: Page): string {
+    owner.set(p, s)
     if (!s.ids.has(p)) {
       s.ids.set(p, "t" + s.nextId++)
       watchPage(p)
@@ -336,6 +341,7 @@ export async function serve(profile: string, show: boolean): Promise<void> {
     if (watched.has(p)) return
     watched.add(p)
     p.on("crash", () => dead.set(p, "crashed, most likely for want of memory"))
+    listen(p, () => owner.get(p))
     p.on("response", (r) => {
       try {
         if (r.frame() === p.mainFrame() && r.request().isNavigationRequest())
@@ -365,15 +371,6 @@ export async function serve(profile: string, show: boolean): Promise<void> {
     return s.current
   }
 
-  function find(s: Session, p: Page, sel: string): Locator {
-    if (isRef(sel)) {
-      const ref = sel.replace(/^@/, "")
-      if (!s.refs.has(ref) || s.refPage !== p) throw new Error(`Unknown ref: ${ref}. Take a snapshot first.`)
-      return p.locator("aria-ref=" + (/^e/.test(ref) ? s.prefix : "") + ref)
-    }
-    return p.locator(sel).first()
-  }
-
   // A bare address gets https, or http for this machine.
   const address = (u: string) =>
     /^(about|data|file|blob|javascript):|^[a-z][a-z0-9+.-]*:\/\//i.test(u)
@@ -391,16 +388,9 @@ export async function serve(profile: string, show: boolean): Promise<void> {
   async function masked(s: Session, r: Reply): Promise<Reply> {
     const p = s.current
     if (!r.out || r.out === "✓ Done" || !p || p.isClosed()) return r
-    const each = p.frames().map((f) => f.evaluate(SECRET_FIELDS).catch(() => [] as string[]))
-    const found = await Promise.race([Promise.all(each), pause(3000).then(() => null)])
-    if (!found)
-      return r.code
-        ? r
-        : {
-            code: 1,
-            out: "✗ The page did not say which of its fields are passwords in 3 seconds, so its answer is held back.",
-          }
-    return { ...r, out: mask(r.out, (found as string[][]).flat()) }
+    const found = await secrets(p).catch((e) => e as Error)
+    if (found instanceof Error) return r.code ? r : { code: 1, out: "✗ " + found.message }
+    return { ...r, out: mask(r.out, found) }
   }
 
   // Each command has a deadline, so one that never answers cannot hold the session's later ones.
@@ -414,9 +404,12 @@ export async function serve(profile: string, show: boolean): Promise<void> {
       config.deadlineSeconds * 1000 +
       ((a[0] === "wait" && Number(a[1])) || 0) +
       typing +
-      (/^(signin|passkey)$/.test(a[0]) ? 60000 : 0)
+      (/^(signin|passkey|fill-form)$/.test(a[0]) || (a[0] === "get" && a.includes("--all")) ? 60000 : 0)
+    s.notes = []
+    // What a command meets on its way, said after its answer: a ref found again after a redraw, a dialog answered.
+    const told = () => s.notes.map((l) => "\n" + l).join("")
     try {
-      if (s.halted && !READS.test(a[0]))
+      if (s.halted && (!READS.test(a[0]) || (a[0] === "get" && a.includes("--all"))))
         return {
           code: WARNED,
           out: `⚠ Stopped: ${s.halted}. Only get, snapshot, screenshot and tab list run now. Run close to end the session.`,
@@ -427,6 +420,7 @@ export async function serve(profile: string, show: boolean): Promise<void> {
       })
       let r: Reply = { code: 0, out: await Promise.race([command(s, req), late]) }
       clearTimeout(timer)
+      r.out += told()
       if (!s.halted && s.current && !s.current.isClosed()) {
         // The last navigation's status counts only while the tab is still at that address.
         const nav = status.get(s.current)
@@ -445,7 +439,8 @@ export async function serve(profile: string, show: boolean): Promise<void> {
       }
       return await masked(s, { ...r, out: s.said + r.out })
     } catch (e) {
-      if (e !== STUCK) return await masked(s, { code: 1, out: s.said + "✗ " + why(e) })
+      s.after = null
+      if (e !== STUCK) return await masked(s, { code: 1, out: s.said + "✗ " + why(e) + told() })
       const alive =
         s.current &&
         (await Promise.race([
@@ -467,6 +462,9 @@ export async function serve(profile: string, show: boolean): Promise<void> {
       }
     } finally {
       clearTimeout(timer)
+      // An answer readied by dialog is for the next command alone.
+      if (a[0] !== "dialog") s.arm = null
+      if (!KEEPS.test(a[0])) s.after = null
       s.said = ""
       s.busy = false
       s.until = 0
@@ -492,42 +490,102 @@ export async function serve(profile: string, show: boolean): Promise<void> {
         await p.reload({ waitUntil: "domcontentloaded", timeout: 30000 })
         if (s.human) await settle(s, p)
         return `✓ ${p.url()}`
-      case "snapshot": {
-        const snap = format(await p.ariaSnapshot({ mode: "ai", timeout: 15000 }), rest.includes("-i"))
-        s.refs = snap.refs
-        s.prefix = snap.prefix
-        s.refPage = p
-        return snap.text
+      case "snapshot":
+        return snapshot(s, p, rest)
+      case "click": {
+        // click <x>,<y> (or <x> <y>) clicks a point in the view, as screenshot --annotate shows it.
+        const xy = rest.join(",").match(/^(\d+(?:\.\d+)?),+(\d+(?:\.\d+)?)$/)
+        if (xy && rest.length <= 2) {
+          const [x, y] = [Number(xy[1]), Number(xy[2])]
+          return receipt(s, p, `clicked at ${x},${y}`, async () => {
+            if (!s.human) return p.mouse.click(x, y)
+            await glide(s, p, x, y)
+            await pause(rnd(60, 220))
+            await p.mouse.click(x, y, { delay: rnd(40, 120) })
+          })
+        }
+        const l = await find(s, p, rest[0])
+        return receipt(s, p, `clicked ${label(s, rest[0])}`, () => (s.human ? press(s, l, t) : l.click(t)))
       }
-      case "click":
-        if (s.human) await press(s, find(s, p, rest[0]), t)
-        else await find(s, p, rest[0]).click(t)
-        return "✓ Done"
-      case "hover":
-        if (s.human) await reach(s, find(s, p, rest[0]))
-        else await find(s, p, rest[0]).hover(t)
-        return "✓ Done"
+      case "hover": {
+        const l = await find(s, p, rest[0])
+        return receipt(s, p, `hovered over ${label(s, rest[0])}`, () => (s.human ? reach(s, l) : l.hover(t)))
+      }
       case "fill":
-        if (s.human) await keys(s, find(s, p, rest[0]), text, true, t)
-        else await find(s, p, rest[0]).fill(text, t)
-        return "✓ Done"
-      case "type":
-        if (s.human) await keys(s, find(s, p, rest[0]), text, false, t)
-        else await find(s, p, rest[0]).pressSequentially(text, { ...t, delay: 40 })
-        return "✓ Done"
-      case "select":
-        await find(s, p, rest[0]).selectOption(rest.slice(1), t)
-        return "✓ Done"
-      case "upload":
-        await find(s, p, rest[0]).setInputFiles(rest.slice(1).map(file), t)
-        return "✓ Done"
+      case "type": {
+        const l = await find(s, p, rest[0]),
+          fill = cmd === "fill"
+        return receipt(
+          s,
+          p,
+          `${fill ? "filled" : "typed into"} ${label(s, rest[0])}`,
+          () =>
+            s.human
+              ? keys(s, l, text, fill, t)
+              : fill
+                ? l.fill(text, t)
+                : l.pressSequentially(text, { ...t, delay: 40 }),
+          { field: l, sel: rest[0] },
+        )
+      }
+      case "select": {
+        const l = await find(s, p, rest[0])
+        if (!text) throw new Error("select <sel> <option>: the option by its words or value.")
+        let got = ""
+        return receipt(
+          s,
+          p,
+          () => `chose "${got}" in ${label(s, rest[0])}`,
+          async () => {
+            got = await choose(s, p, l, text, t, label(s, rest[0]))
+          },
+          { field: l, sel: rest[0] },
+        )
+      }
+      case "check":
+      case "uncheck": {
+        const l = await find(s, p, rest[0]),
+          on = cmd === "check"
+        return receipt(
+          s,
+          p,
+          `${on ? "checked" : "unchecked"} ${label(s, rest[0])}`,
+          async () => {
+            if (!s.human) return l.setChecked(on, t)
+            if ((await l.isChecked(t)) !== on) await press(s, l, t)
+          },
+          { field: l, sel: rest[0] },
+        )
+      }
+      case "fill-form":
+        return fillForm(s, p, rest.join(" "), t, file)
+      case "upload": {
+        const l = await find(s, p, rest[0])
+        const n = rest.length - 1
+        return receipt(s, p, `gave ${label(s, rest[0])} ${n} file${n === 1 ? "" : "s"}`, () =>
+          l.setInputFiles(rest.slice(1).map(file), t),
+        )
+      }
       case "press":
-        if (s.human) await pause(rnd(150, 500))
-        await p.keyboard.press(rest[0], s.human ? { delay: rnd(40, 110) } : {})
-        return "✓ Done"
+        return receipt(s, p, `pressed ${rest[0]}`, async () => {
+          if (s.human) await pause(rnd(150, 500))
+          await p.keyboard.press(rest[0], s.human ? { delay: rnd(40, 110) } : {})
+        })
+      case "focus": {
+        await (await find(s, p, rest[0])).focus(t)
+        return `✓ focused ${label(s, rest[0])}`
+      }
       case "scroll": {
-        const px = Number(rest[1] || 300),
-          d = rest[0] || "down"
+        // scroll <sel> brings a thing into view; scroll [up|down|left|right] [px] turns the wheel.
+        if (rest[0] && !/^(up|down|left|right|\d+)$/.test(rest[0])) {
+          const l = await find(s, p, rest[0])
+          if (s.human) await reach(s, l)
+          else await l.scrollIntoViewIfNeeded(t)
+          return `✓ scrolled to ${label(s, rest[0])}`
+        }
+        const bare = /^\d+$/.test(rest[0] || "")
+        const px = Number(bare ? rest[0] : rest[1] || 300),
+          d = bare ? "down" : rest[0] || "down"
         const dx = d === "left" ? -px : d === "right" ? px : 0,
           dy = d === "up" ? -px : d === "down" ? px : 0
         if (s.human) {
@@ -542,13 +600,37 @@ export async function serve(profile: string, show: boolean): Promise<void> {
       }
       case "wait":
         if (/^\d+$/.test(rest[0])) await p.waitForTimeout(Number(rest[0]))
-        else await find(s, p, rest[0]).waitFor({ timeout: 30000 })
+        else await (await find(s, p, rest[0])).waitFor({ timeout: 30000 })
         return "✓ Done"
       case "get":
-        if (rest[0] === "url") return p.url()
-        if (rest[0] === "title") return p.title()
-        if (rest[0] === "text") return find(s, p, rest[1] || "body").innerText(t)
-        throw new Error("get url | get title | get text [sel]")
+        return get(s, p, rest, t)
+      case "url":
+        return p.url()
+      case "title":
+        return p.title()
+      case "dialog": {
+        if (rest[0] === "accept" || rest[0] === "dismiss") {
+          const arm = (s.arm = { accept: rest[0] === "accept", text: rest.length > 1 ? rest.slice(1).join(" ") : null })
+          const how = arm.accept ? "accepted" + (arm.text != null ? ` with "${arm.text}"` : "") : "dismissed"
+          return `✓ The next command's dialog will be ${how}. Now run the action that opens it.`
+        }
+        if (rest[0]) throw new Error("dialog [accept [text] | dismiss]")
+        const at = (d: { at: number }) => new Date(d.at).toTimeString().slice(0, 8)
+        return (
+          s.dialogs
+            .slice(-10)
+            .map((d) => `${at(d)} ${d.type} "${d.text}" was ${d.how}`)
+            .join("\n") || "(no dialogs in this session)"
+        )
+      }
+      case "network":
+        return network(p, rest, file)
+      case "errors":
+        if (rest[0] === "clear") {
+          s.errors = []
+          return "✓ Cleared the errors"
+        }
+        return s.errors.slice(-40).join("\n") || "(no errors yet)"
       case "eval": {
         // A page that moves on drops what the eval was waiting for, and never says so. A second's grace, then say it.
         let moved: ((f: any) => void) | undefined
@@ -567,18 +649,20 @@ export async function serve(profile: string, show: boolean): Promise<void> {
       }
       case "screenshot": {
         // screenshot [sel] [path] [--full]: a word that ends as a picture does is the path; another is the thing to draw.
-        const words = rest.filter((x) => !/^(--full|-f)$/.test(x)),
+        const words = rest.filter((x) => !/^(--full|-f|--annotate|-a)$/.test(x)),
           picture = /\.(png|jpe?g)$/i
         const sel = words.length > 1 || (words[0] && !picture.test(words[0])) ? words[0] : null
         const to = file(
           words.find((x) => picture.test(x) && x !== sel) || path.join(os.tmpdir(), `pagehand-${Date.now()}.png`),
         )
-        if (sel) await find(s, p, sel).screenshot({ path: to, ...t })
-        else await p.screenshot({ path: to, fullPage: words.length < rest.length })
+        if (rest.some((x) => /^(--annotate|-a)$/.test(x))) return annotate(s, p, to)
+        if (sel) await (await find(s, p, sel)).screenshot({ path: to, ...t })
+        else await p.screenshot({ path: to, fullPage: rest.some((x) => /^(--full|-f)$/.test(x)) })
         return `✓ Screenshot saved to ${to}`
       }
       case "download": {
-        const [got] = await Promise.all([p.waitForEvent("download", { timeout: 30000 }), find(s, p, rest[0]).click(t)])
+        const l = await find(s, p, rest[0])
+        const [got] = await Promise.all([p.waitForEvent("download", { timeout: 30000 }), l.click(t)])
         const to = file(rest[1] || got.suggestedFilename())
         await got.saveAs(to)
         return `✓ Saved to ${to}`
@@ -603,10 +687,12 @@ export async function serve(profile: string, show: boolean): Promise<void> {
           },
         }
         if (cmd === "signin") return signin(ctx, rest[0], rest[1])
-        return passkey(ctx, rest[0], rest[1] ? find(s, p, rest[1]) : undefined)
+        return passkey(ctx, rest[0], rest[1] ? await find(s, p, rest[1]) : undefined)
       }
       default:
-        throw new Error(`Unknown command: ${cmd}. Run pagehand help.`)
+        throw new Error(
+          `Unknown command: ${cmd}.${nearVerb(cmd) ? ` Did you mean ${nearVerb(cmd)}?` : ""} Run pagehand help.`,
+        )
     }
   }
 
