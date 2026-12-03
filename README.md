@@ -43,7 +43,7 @@ pagehand --profile mail open mail.example.com
 
 It fills the username and password, then the authenticator code or the passkey (passkeys need `bw`). When a step needs a person, such as an SMS or a captcha, it stops and says so. `passkey "Mail"` lends the passkey for one request, such as confirming a settings change. [SECURITY.md](SECURITY.md) says what this does and does not protect.
 
-Settings go in `$XDG_CONFIG_HOME/pagehand/config.json`, all optional: `vault`, `idleMinutes` (10), `memoryMB` (3072), `sessions` (12), `waitSeconds` (90), `abandonMinutes` (3), `deadlineSeconds` (60) and `executablePath`. `pagehand stats` sums a run log in `$XDG_STATE_HOME/pagehand/runs`: verbs, exit codes and times, never arguments, kept 90 days.
+Settings go in `$XDG_CONFIG_HOME/pagehand/config.json`, all optional: `vault`, `idleMinutes` (10), `memoryMB` (3072), `sessions` (12), `waitSeconds` (90), `abandonMinutes` (3), `deadlineSeconds` (60) and `executablePath`. `pagehand stats` sums a run log in `$XDG_STATE_HOME/pagehand/runs`: profile and session names, verbs, exit codes and times, never arguments, kept 90 days.
 
 ## What it won't do
 
