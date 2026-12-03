@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -169,4 +170,43 @@ test("press goes by a path of your own when given one", async () => {
   assert.deepEqual(went, [{ from: { x: 5, y: 5 }, width: 50 }])
   assert.deepEqual(did, ["click"])
   assert.ok(s.mouse.x > 100 && s.mouse.x < 150 && s.mouse.y > 300 && s.mouse.y < 320, JSON.stringify(s.mouse))
+})
+
+test("the run log names an add-on's verbs and other names, and classes its wording", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pagehand-runlog-"))
+  try {
+    const code = `
+      const { use } = await import("./src/addon.ts")
+      use({ commands: { mine: async () => "" } })
+      const { note } = await import("./src/runlog.ts")
+      const t = Date.now()
+      note("p", "s", "navigate", 0, t, "")
+      note("p", "s", "mine", 0, t, "")
+      note("p", "s", "nonsense", 1, t, "")
+      note("p.remote", "s", "open", 3, t, "✗ 6 sessions are on the work browser, the most it holds")
+      note("p", "s", "click", 0, t, "✓ clicked\\n  → alert hi")`
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], {
+      env: { ...process.env, PAGEHAND_HOME: dir },
+      encoding: "utf8",
+    })
+    assert.equal(r.status, 0, r.stderr)
+    const [f] = fs.readdirSync(path.join(dir, "runs"))
+    const rows = fs
+      .readFileSync(path.join(dir, "runs", f), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => l.split(" "))
+    assert.deepEqual(
+      rows.map((r) => [r[1], r[3], r[6]]),
+      [
+        ["p", "navigate", "-"],
+        ["p", "mine", "-"],
+        ["p", "unknown", "-"],
+        ["p.remote", "open", "full"],
+        ["p", "click", "dialog"],
+      ],
+    )
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })
