@@ -24,6 +24,7 @@ Sign-in: signin [<vault item>] [url]   signs the profile in from the vault, insi
            item's passkey answers a passkey step. Without --profile, the profile is named after the item.
          passkey [<vault item>] [sel]  lends the page the item's passkey for one request (sel is the button that asks).
 Ending:  close   ends your session, and stops the browser when no one else is on it.
+Aliases: goto and navigate are open; key is press; done and stop are close.
 Other:   stats [days] | status | profiles | profiles add <name> | profiles remove <name> | help | version
 
 <sel> is @eN from the last snapshot, a CSS selector, text=Save, or role=button[name="Save"]. An action answers with

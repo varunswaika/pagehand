@@ -59,10 +59,15 @@ test("password and code fields read •••• in every answer", async () => {
   const S = "--session",
     m = "mask"
   assert.equal((await h.run(S, m, "open", s.url + "/fields")).code, 0)
-  await h.run(S, m, "fill", "input[name=pw]", "Typed-Secret-1!")
-  await h.run(S, m, "fill", "input[name=otp]", "482913")
-  await h.run(S, m, "fill", "input[name=short]", "ab")
+  // Each action reads its field back: a secret one by its length alone.
+  const filled = await h.run(S, m, "fill", "input[name=pw]", "Typed-Secret-1!")
+  assert.match(filled.out, /reads set, 15 characters/, filled.all)
   const said = [
+    filled,
+    await h.run(S, m, "fill", "input[name=otp]", "482913"),
+    await h.run(S, m, "fill", "input[name=short]", "ab"),
+    await h.run(S, m, "type", "input[name=short]", "ab"),
+    await h.run(S, m, "fill-form", '{"Short": "ab", "Code": "482913"}'),
     await h.run(S, m, "snapshot"),
     await h.run(S, m, "get", "text", "body"),
     await h.run(S, m, "eval", "document.querySelector('input[name=pw]').value"),
@@ -78,6 +83,8 @@ test("password and code fields read •••• in every answer", async () => {
   // A field the page shows as text after it held a password stays a secret, in the snapshot and in what changed.
   const shown = [
     await h.run(S, m, "click", "text=Show password"),
+    await h.run(S, m, "fill", "input[name=pw]", "Typed-Secret-1!"),
+    await h.run(S, m, "type", "input[name=pw]", "!"),
     await h.run(S, m, "snapshot"),
     await h.run(S, m, "get", "value", "input[name=pw]"),
     await h.run(S, m, "eval", "document.querySelector('input[name=pw]').type"),
@@ -86,7 +93,8 @@ test("password and code fields read •••• in every answer", async () => {
     .map((r) => r.all)
     .join("\n")
   assert.match(shown, /"text"/, "the page did not show the password")
-  assert.ok(!shown.includes("Typed-Secret-1!"), `the shown password came out:\n${shown}`)
+  for (const secret of ["Typed-Secret-1!", "Typed-Secret-1!!"])
+    assert.ok(!shown.includes(secret), `the shown password came out:\n${shown}`)
   assert.match(said, /Password" [^\n]*: ••••/)
   assert.match(said, /Short" [^\n]*: ••••/)
   assert.ok(said.includes("person@example.test") && said.includes("plain words"), "plain fields read as they are")

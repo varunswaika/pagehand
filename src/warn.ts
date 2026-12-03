@@ -50,9 +50,7 @@ export async function look(page: Page, status?: { code: number; url: string }): 
           "[role=dialog],[role=alertdialog],[role=alert],[aria-modal=true],[aria-live=assertive]",
         ),
       ]
-        .filter(
-          (e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && e.getClientRects().length > 0,
-        )
+        .filter((e) => e.checkVisibility({ checkVisibilityCSS: true }) && e.getClientRects().length > 0)
         .map((e) => (e as HTMLElement).innerText || "")
         .filter((t) => t.length < 600)
         .join(" \n ")

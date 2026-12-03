@@ -201,11 +201,15 @@ export const reads = (v: Shown) =>
  * The last ten fields written on this page are checked again after each later action: a page that redraws its form can
  * put back the old value after the fill said it was done.
  */
-export function remember(s: Session, p: Page, doc: string, name: string, loc: Locator, v: Shown) {
-  s.fills = s.fills
-    .filter((f) => f.name !== name)
-    .concat({ p, doc, name, loc, v })
-    .slice(-10)
+export async function remember(s: Session, p: Page, doc: string, name: string, loc: Locator, v: Shown) {
+  // The same field set again, by this name or another (a selector, then a label in fill-form), keeps only the new value.
+  const el = await loc.elementHandle({ timeout: 1000 }).catch(() => null)
+  const keep = []
+  for (const f of s.fills)
+    if (f.name !== name && !(el && f.p === p && (await f.loc.evaluate((a, b) => a === b, el).catch(() => false))))
+      keep.push(f)
+  await el?.dispose().catch(() => {})
+  s.fills = keep.concat({ p, doc, name, loc, v }).slice(-10)
 }
 async function recheck(s: Session, p: Page): Promise<string[]> {
   const doc = await docOf(p),
@@ -327,7 +331,7 @@ export async function receipt(
       const v = (await loc.count().catch(() => 0)) === 1 ? await shows(loc).catch(() => null) : null
       if (v) {
         head += `: reads ${reads(v)}`
-        remember(s, p, doc, label(s, sel), loc, v)
+        await remember(s, p, doc, label(s, sel), loc, v)
       } else head += ": the field is gone from the page now"
     }
     if (now && base) {

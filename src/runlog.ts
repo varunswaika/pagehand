@@ -140,7 +140,6 @@ const INSTEAD: Record<string, string> = {
   dismiss: "dialog dismiss",
   session: "status",
   sessions: "status",
-  navigate: "open <url>",
   forward: "open the address",
   refresh: "reload",
   key: "press <key>",

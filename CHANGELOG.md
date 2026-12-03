@@ -21,6 +21,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `network` lists requests and saves a response body to a private file; `errors` lists page errors.
 - `screenshot --annotate` labels each ref on the picture; `click <x>,<y>` clicks a point.
 - A run log with no arguments in it, and `pagehand stats`. A wrong command suggests the near one.
+- Aliases: `navigate` for open, `key` for press, `done` and `stop` for close.
 
 ### Fixed
 

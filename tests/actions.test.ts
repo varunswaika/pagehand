@@ -52,10 +52,12 @@ test("select, check and fill-form read the fields back", async () => {
   assert.match(await out("select", "#col", "blue"), /chose "Blue"/)
   assert.match(await out("select", "#col", "nope"), /No option "nope"\. Options: Red, Blue \(2\)/)
   assert.match(await out("check", "#agree"), /reads checked/)
+  await h.run("fill", "#email", "first@b.test")
   const filled = await out("fill-form", '{"Email": "a@b.test", "Colour": "Red", "Agree": false, "Pin": "Pin-Secret-4"}')
   assert.match(filled, /✓ filled 4 fields \(not submitted\)/)
   assert.match(filled, /Email: "a@b.test"/)
   assert.ok(!filled.includes("Pin-Secret-4"), filled)
+  assert.doesNotMatch(await out("click", "#re"), /⚠/, "a field set twice, by two names, kept its first value")
   assert.match(await out("fill-form", '{"Nowhere": "x"}'), /No field "Nowhere"/)
 })
 
@@ -127,6 +129,8 @@ test("a frame's ref, the labelled screenshot, a click at a point, and a wrong ve
   )
   assert.match(await out("click", xy.trim()), /xy hit/)
   assert.match(await out("clik", "#re"), /Did you mean click\?/)
+  assert.match(await out("navigate", s.url + "/other"), /^✓ Other/)
+  assert.match(await out("key", "Tab"), /pressed Tab/)
 })
 
 test("stats sums the run log, which holds no arguments", async () => {

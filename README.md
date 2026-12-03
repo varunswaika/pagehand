@@ -7,8 +7,7 @@ A browser command for AI agents and scripts: one command drives a real Chromium,
 - **One command.** `open`, `snapshot -i`, `click @e3`, `fill @e2 text`, `screenshot`. A small server per profile keeps the browser open between calls.
 - **Profiles that stay signed in.** `--profile mail` keeps its cookies. One session drives a profile at a time; the next waits in line. Without a profile, each `--session` gets its own cookies.
 - **Vault sign-in.** `signin "Mail"` reads the login from Bitwarden inside the driver: password, authenticator code or passkey. None of them reach the agent, and password fields read `••••` in every answer.
-- **Each action says what came of it.** A fill is read back, a click lists what changed on the page, and a dialog, new tab, download or new page is named. A ref the page redrew is found again by role and name. `select` works on custom dropdowns, and `fill-form` fills a form from JSON without submitting it.
-- **Reads without eval.** `get markdown`, `get table`, `get links` and `get list` (rows to JSON, `--all` scrolls for more), plus `snapshot --diff`, `network`, `errors` and `screenshot --annotate`, which labels each ref on the picture.
+- **Each action says what came of it.** A fill is read back, and a click lists what changed and names any dialog, new tab or download. `get markdown`, `get table` and `get list` read a page without `eval`.
 - **It stops when a site pushes back.** A 429, a challenge page or "unusual activity" ends the session with exit code 5 and says what it saw.
 - **It cleans up.** An idle browser stops after 10 minutes, and one past its memory limit is stopped and reported. `--human` moves and types at a person's pace.
 
@@ -44,7 +43,7 @@ pagehand --profile mail open mail.example.com
 
 It fills the username and password, then the authenticator code or the passkey (passkeys need `bw`). When a step needs a person, such as an SMS or a captcha, it stops and says so. `passkey "Mail"` lends the passkey for one request, such as confirming a settings change. [SECURITY.md](SECURITY.md) says what this does and does not protect.
 
-Settings go in `$XDG_CONFIG_HOME/pagehand/config.json`, all optional: `vault`, `idleMinutes` (10), `memoryMB` (3072), `sessions` (12), `waitSeconds` (90), `abandonMinutes` (3), `deadlineSeconds` (60) and `executablePath`. Each command adds a line to a run log in `$XDG_STATE_HOME/pagehand/runs`: the time, verb, exit code, milliseconds and what kind of failure, never its arguments. `pagehand stats` sums it, and days older than 90 are dropped.
+Settings go in `$XDG_CONFIG_HOME/pagehand/config.json`, all optional: `vault`, `idleMinutes` (10), `memoryMB` (3072), `sessions` (12), `waitSeconds` (90), `abandonMinutes` (3), `deadlineSeconds` (60) and `executablePath`. `pagehand stats` sums a run log in `$XDG_STATE_HOME/pagehand/runs`: verbs, exit codes and times, never arguments, kept 90 days.
 
 ## What it won't do
 

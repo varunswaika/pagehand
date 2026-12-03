@@ -235,7 +235,7 @@ export async function fillForm(s: Session, p: Page, text: string, t: T, file: (f
       out.push(`  ${d.n}: gone from the page now`)
       continue
     }
-    remember(s, p, doc, d.n, d.l, v)
+    await remember(s, p, doc, d.n, d.l, v)
     const off = d.kind === "text" && (v.secret ? v.length !== String(d.value).length : v.value !== String(d.value))
     out.push(`  ${d.n}: ${d.kind === "file" ? "set" : reads(v)}${off ? " ⚠ not what was given" : ""}`)
   }

@@ -38,6 +38,9 @@ async function main(argv: string[]) {
     else if (a.startsWith("-")) fail(`Unknown flag: ${a}. Run pagehand help.`)
     else args.push(a)
   }
+  // Names other browser tools use for the same verb.
+  const ALIAS: Record<string, string> = { goto: "open", navigate: "open", key: "press", done: "close", stop: "close" }
+  if (args[0] && ALIAS[args[0]]) args[0] = ALIAS[args[0]]
   const cmd = args[0]
   if (!cmd || cmd === "help") return void process.stdout.write(HELP)
   if (cmd === "version") return void process.stdout.write(VERSION + "\n")
