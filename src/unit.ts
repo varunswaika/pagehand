@@ -140,3 +140,43 @@ export async function devtoolsPort(dir: string, ms = 30000): Promise<string> {
   }
   return ""
 }
+
+/** Asks each tab of the browser on a DevTools port to stop loading if it does not answer, as a person presses Esc. A tab
+ * stuck in a navigation that never commits answers nothing, and connectOverCDP waits on every tab, so it would time out
+ * while the browser itself answers. Call it before connecting. */
+export async function unstick(port: string | number): Promise<void> {
+  const res = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(5000) })
+  const ws = new WebSocket(((await res.json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl)
+  const waiting = new Map<number, (r: any) => void>()
+  let id = 0
+  await new Promise((ok, no) => {
+    ws.onopen = ok
+    ws.onerror = no
+  })
+  ws.onmessage = (m) => {
+    const r = JSON.parse(String(m.data))
+    waiting.get(r.id)?.(r)
+  }
+  // An answer, or null after three seconds.
+  const send = (method: string, params = {}, sessionId?: string) =>
+    new Promise<any>((ok) => {
+      const i = ++id
+      const timer = setTimeout(() => ok(null), 3000)
+      waiting.set(i, (r) => {
+        clearTimeout(timer)
+        ok(r)
+      })
+      ws.send(JSON.stringify({ id: i, method, params, sessionId }))
+    })
+  try {
+    const all: { type: string; targetId: string }[] = (await send("Target.getTargets"))?.result?.targetInfos || []
+    for (const t of all.filter((t) => t.type === "page")) {
+      const sid = (await send("Target.attachToTarget", { targetId: t.targetId, flatten: true }))?.result?.sessionId
+      if (!sid) continue
+      if (!(await send("Page.getFrameTree", {}, sid))) await send("Page.stopLoading", {}, sid)
+      await send("Target.detachFromTarget", { sessionId: sid })
+    }
+  } finally {
+    ws.close()
+  }
+}
