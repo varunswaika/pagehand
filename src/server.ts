@@ -200,7 +200,14 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         } catch {
           return reply({ code: 1, out: "✗ A request is one line of JSON." })
         }
-        started.then(() => receive(req, () => left)).then(reply, (e) => reply({ code: 1, out: "✗ " + why(e) }))
+        // A request that waited on a start that failed is told why here, so the note for the next command goes.
+        started.then(
+          () => receive(req, () => left).then(reply, (e) => reply({ code: 1, out: "✗ " + why(e) })),
+          (e) => {
+            fs.rmSync(noteOf(tag), { force: true })
+            reply({ code: 1, out: "✗ " + why(e) })
+          },
+        )
       })
     })
     .listen(sock, () => {
@@ -309,7 +316,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     const mb = memory()
     if (mb <= config.memoryMB) return
     const note = `(The ${profile} browser was stopped at ${new Date().toTimeString().slice(0, 5)}: it used ${mb} MB, over its limit of ${config.memoryMB} MB. This is a fresh start; set memoryMB in the config to change the limit.)`
-    fs.writeFileSync(noteOf(profile), note, { mode: 0o600 })
+    fs.writeFileSync(noteOf(tag), note, { mode: 0o600 })
     log(`stop: ${mb} MB, over ${config.memoryMB} MB`)
     await stop("memory")
     quit()

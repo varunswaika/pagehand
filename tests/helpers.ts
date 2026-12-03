@@ -11,7 +11,7 @@ const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
 const FAKE = fileURLToPath(new URL("./fake-vault.ts", import.meta.url))
 
 /** The Chromium Playwright installed, else PAGEHAND_CHROMIUM, else the system's. */
-function browserPath(): string | undefined {
+export function browserPath(): string | undefined {
   if (fs.existsSync(chromium.executablePath())) return undefined
   for (const p of [process.env.PAGEHAND_CHROMIUM, "/usr/bin/chromium", "/usr/bin/chromium-browser"])
     if (p && fs.existsSync(p)) return p
