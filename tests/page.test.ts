@@ -135,3 +135,13 @@ test("status lists the browser; close stops it", async () => {
   assert.match(r.out, /stopped the fresh browser/)
   assert.match((await h.run("status")).out, /No browser is running/)
 })
+
+test("a bare address on this machine gets http, any other https", async () => {
+  const bare = s.url.replace(/^http:\/\//, "")
+  const r = await h.run("open", bare + "/form")
+  assert.equal(r.code, 0, r.all)
+  assert.match(r.out, new RegExp(`^  ${s.url}/form$`, "m"))
+  const ip = await h.run("open", bare.replace("localhost", "127.0.0.1") + "/form")
+  assert.equal(ip.code, 0, ip.all)
+  assert.match(ip.out, /^ {2}http:\/\/127\.0\.0\.1:\d+\/form$/m)
+})

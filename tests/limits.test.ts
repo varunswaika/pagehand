@@ -3,7 +3,8 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
 import { after, before, test } from "node:test"
-import { alive, home, type Home } from "./helpers.ts"
+import { ask } from "../src/client.ts"
+import { alive, browserPath, home, type Home } from "./helpers.ts"
 import { site, type Site } from "./site.ts"
 
 let s: Site
@@ -111,6 +112,47 @@ test("a browser over its memory limit is stopped, and the next command says why"
     )
     const r = await h.run("get", "url")
     assert.match(r.all, /over its limit of 1 MB/)
+  } finally {
+    await h.end()
+  }
+})
+
+test("a browser that would not start says why once, and the next start shows nothing stale", async () => {
+  const h = home({ executablePath: "/nonexistent/chromium" })
+  try {
+    const bad = await h.run("open", s.url + "/form")
+    assert.equal(bad.code, 1, bad.all)
+    assert.match(bad.err, /nonexistent/)
+    assert.ok(await stopped(h, "fresh"), "the server ended")
+    const exe = browserPath()
+    fs.writeFileSync(path.join(h.dir, "config.json"), JSON.stringify(exe ? { executablePath: exe } : {}))
+    const good = await h.run("open", s.url + "/form")
+    assert.equal(good.code, 0, good.all)
+    assert.doesNotMatch(good.all, /would not start|nonexistent/)
+    assert.ok(!fs.existsSync(path.join(h.dir, "run", "fresh.note")), "no note is left")
+  } finally {
+    await h.end()
+  }
+})
+
+test("a server under a tag keeps its own files by the tag", async () => {
+  const h = home({ waitSeconds: 20, abandonMinutes: 0.05 })
+  try {
+    await h.run("profiles", "add", "shared")
+    const server = h.run("__serve", "shared", "", "shared.t")
+    const sock = path.join(h.dir, "run", "shared.t.sock")
+    for (let i = 0; i < 100 && !fs.existsSync(sock); i++) await sleep(100)
+    const req = (session: string, ...args: string[]) => ask(sock, { session, args, cwd: h.dir })
+    assert.equal((await req("a", "open", s.url + "/form")).code, 0)
+    const b = await req("b", "get", "url")
+    assert.equal(b.code, 0, b.out)
+    assert.match(b.out, /Waited \d+ s for a/)
+    const released = path.join(h.dir, "run", "shared.t.released.json")
+    assert.deepEqual(JSON.parse(fs.readFileSync(released, "utf8")), { a: "b" })
+    assert.ok(!fs.existsSync(path.join(h.dir, "run", "shared.released.json")))
+    assert.ok(fs.existsSync(path.join(h.dir, "run", "shared.t.lock")))
+    await h.end()
+    await server
   } finally {
     await h.end()
   }

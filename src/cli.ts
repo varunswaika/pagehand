@@ -16,7 +16,8 @@ function fail(msg: string, code = 1): never {
 
 export async function main(argv: string[]) {
   // Only the server loads Playwright, so each command starts quickly.
-  if (argv[0] === "__serve") return (await import("./server.ts")).serve(argv[1], argv[2] === "show")
+  if (argv[0] === "__serve")
+    return (await import("./server.ts")).serve(argv[1], argv[2] === "show", argv[3] ? { tag: argv[3] } : {})
   // A launcher's add-on may run the command line its own way.
   if (addon.cli) return addon.cli(argv)
   let profile: string | undefined,
