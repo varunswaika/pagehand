@@ -211,7 +211,13 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   prune()
 
   setInterval(sweep, ms("PAGEHAND_SWEEP_MS", 30000)).unref()
-  if (!addon.backend) setInterval(watch, ms("PAGEHAND_WATCH_MS", 15000)).unref()
+  // The memory watch starts once the browser has: a browser still starting must not be stopped under its first command.
+  started.then(
+    () => {
+      if (!addon.backend) setInterval(watch, ms("PAGEHAND_WATCH_MS", 15000)).unref()
+    },
+    () => {},
+  )
 
   function why(e: any): string {
     const [first, ...more] = String(e?.message || e).split("\n")
