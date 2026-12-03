@@ -5,6 +5,7 @@ import path from "node:path"
 import { test } from "node:test"
 import { slug } from "../src/client.ts"
 import { near } from "../src/config.ts"
+import { haul, press } from "../src/human.ts"
 import { hide, mask } from "../src/mask.ts"
 import { rawId } from "../src/passkey.ts"
 import { takeLock } from "../src/server.ts"
@@ -122,4 +123,50 @@ test("the start lock is taken once, and a stale one is taken over", () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+// A page and a thing on it that record what the mouse did, for the motion helpers.
+function fakePage() {
+  const did: string[] = []
+  const page = {
+    viewportSize: () => ({ width: 1000, height: 800 }),
+    mouse: {
+      move: async (x: number, y: number) => void did.push(`move ${Math.round(x)},${Math.round(y)}`),
+      down: async () => void did.push("down"),
+      up: async () => void did.push("up"),
+      wheel: async () => void did.push("wheel"),
+    },
+  }
+  const el = {
+    page: () => page,
+    waitFor: async () => {},
+    boundingBox: async () => ({ x: 100, y: 300, width: 50, height: 20 }),
+    click: async () => void did.push("click"),
+  }
+  return { did, page, el }
+}
+
+test("haul presses at the start, eases out to the end, and lets go there", async () => {
+  const { did, page } = fakePage()
+  const s: { mouse?: { x: number; y: number } } = {}
+  await haul(s, page as never, { x: 10, y: 20 }, { x: 310, y: 20 })
+  const down = did.indexOf("down")
+  assert.equal(did[down - 1], "move 10,20")
+  assert.equal(did.at(-1), "up")
+  assert.equal(did.at(-2), "move 310,20")
+  assert.equal(did.slice(down + 1, -1).length, 28)
+  assert.deepEqual(s.mouse, { x: 310, y: 20 })
+})
+
+test("press goes by a path of your own when given one", async () => {
+  const { did, el } = fakePage()
+  const s = { mouse: { x: 5, y: 5 } }
+  const went: unknown[] = []
+  await press(s, el as never, { timeout: 1000 }, async (_p, from, to, width) => {
+    went.push({ from, width })
+    return { x: to.x, y: to.y }
+  })
+  assert.deepEqual(went, [{ from: { x: 5, y: 5 }, width: 50 }])
+  assert.deepEqual(did, ["click"])
+  assert.ok(s.mouse.x > 100 && s.mouse.x < 150 && s.mouse.y > 300 && s.mouse.y < 320, JSON.stringify(s.mouse))
 })
