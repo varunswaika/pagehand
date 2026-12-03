@@ -3,7 +3,6 @@
 import fs from "node:fs"
 import { profiles, send, status } from "./client.ts"
 import { HELP } from "./help.ts"
-import { serve } from "./server.ts"
 
 const VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version as string
 
@@ -13,7 +12,8 @@ function fail(msg: string, code = 1): never {
 }
 
 async function main(argv: string[]) {
-  if (argv[0] === "__serve") return serve(argv[1], argv[2] === "show")
+  // Only the server loads Playwright, so each command starts quickly.
+  if (argv[0] === "__serve") return (await import("./server.ts")).serve(argv[1], argv[2] === "show")
   let profile: string | undefined,
     session = process.env.PAGEHAND_SESSION || "default",
     show = false,
