@@ -50,6 +50,11 @@ export async function main(argv: string[]) {
   if (!cmd || cmd === "help") return void process.stdout.write(HELP)
   if (cmd === "version") return void process.stdout.write(VERSION + "\n")
   if (cmd === "status") return void process.stdout.write((await status()) + "\n")
+  if (cmd === "server") {
+    const r = await (await import("./script.ts")).scriptServer(args.slice(1))
+    if (r) fail(r.out, r.code)
+    return
+  }
   if (cmd === "stats") return void process.stdout.write(stats(Math.max(1, Number(args[1]) || 7)) + "\n")
   if (cmd === "profiles") {
     const r = await profiles(args.slice(1))

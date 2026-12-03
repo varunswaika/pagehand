@@ -17,6 +17,7 @@ import {
 } from "./config.ts"
 import { forSite, holderOf, several, vaultOf } from "./vault.ts"
 import { pause } from "./human.ts"
+import { scripts } from "./script.ts"
 import type { Reply, Request } from "./server.ts"
 
 const CLI = fileURLToPath(new URL("./cli" + (import.meta.url.endsWith(".ts") ? ".ts" : ".js"), import.meta.url))
@@ -196,7 +197,7 @@ export async function status(): Promise<string> {
       fs.rmSync(socketOf(profile), { force: true })
     }
   }
-  return lines.join("\n") || "No browser is running."
+  return [...lines, ...scripts()].join("\n") || "No browser is running."
 }
 
 export async function profiles(args: string[]): Promise<Reply> {
