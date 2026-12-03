@@ -2,6 +2,7 @@
 // milliseconds and a class of what happened. Never an argument or the page's words. Kept 90 days.
 import fs from "node:fs"
 import path from "node:path"
+import { addon } from "./addon.ts"
 import { RUNS } from "./config.ts"
 
 export const VERBS = [
@@ -47,18 +48,24 @@ const CLASSES: [RegExp, string][] = [
   [/Timeout \d+ms exceeded/, "timeout"],
   [/No option "|Nothing opened from/, "no-option"],
   [/ is driving /, "driving"],
-  [/sessions are on the fresh browser/, "full"],
+  [/ sessions are on the \S+ browser/, "full"],
   [/net::ERR_/, "net-error"],
   [/Unknown command/, "unknown-verb"],
   [/intercepts pointer events/, "covered"],
   [/strict mode violation|resolved to \d+ elements| matches \d+ options| names \d+ fields/, "ambiguous"],
   [/^⚠ .* showed "/m, "warned"],
   [/^⚠ .* now reads /m, "not-kept"],
-  [/^→ (alert|confirm|prompt|beforeunload) /m, "dialog"],
+  [/^\s*→ (alert|confirm|prompt|beforeunload) /m, "dialog"],
   [/was redrawn; found it again/, "redrawn"],
 ]
 
 const day = (d: Date) => d.toLocaleDateString("en-CA")
+
+/** Every verb the log names: the ones suggested, their other names, and an add-on's own. Any other is "unknown". */
+const named = (verb: string) =>
+  VERBS.includes(verb) ||
+  ["navigate", "key", "done", "stop", "init", "import"].includes(verb) ||
+  Object.hasOwn(addon.commands || {}, verb)
 
 /** Adds a line for a command that ran. */
 export function note(profile: string, session: string, verb: string, code: number, began: number, out: string) {
@@ -66,7 +73,7 @@ export function note(profile: string, session: string, verb: string, code: numbe
     fs.mkdirSync(RUNS, { recursive: true, mode: 0o700 })
     const now = new Date(),
       cls = CLASSES.find(([rx]) => rx.test(out))?.[1] || "-"
-    const line = `${now.toTimeString().slice(0, 8)} ${profile} ${session} ${VERBS.includes(verb) ? verb : "unknown"} ${code} ${Date.now() - began} ${cls}\n`
+    const line = `${now.toTimeString().slice(0, 8)} ${profile} ${session} ${named(verb) ? verb : "unknown"} ${code} ${Date.now() - began} ${cls}\n`
     fs.appendFileSync(path.join(RUNS, day(now) + ".log"), line, { mode: 0o600 })
   } catch {
     /* a log that can't be written never fails a command */
