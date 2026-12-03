@@ -2,6 +2,16 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Commands start about four times faster (140 ms to 32 ms against an open browser): only the server loads Playwright.
+
+### Added
+
+- A hyperfine benchmark, `make bench`, with its numbers in the README.
+
 ## [0.1.1] - 2026-11-29
 
 ### Changed

@@ -1,4 +1,4 @@
-.PHONY: check build test lint typecheck
+.PHONY: check build test lint typecheck bench
 
 check: typecheck lint test build
 
@@ -13,3 +13,6 @@ lint:
 
 typecheck:
 	npm run typecheck
+
+bench: build
+	bench/bench.sh

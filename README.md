@@ -50,6 +50,10 @@ Settings go in `$XDG_CONFIG_HOME/pagehand/config.json`, all optional: `vault`, `
 - No bot-detection evasion: no fingerprint masking or spoofing. It drives a stock Chromium through [Playwright](https://playwright.dev), and pages can tell it is automated.
 - Use it on your own accounts only, and within each site's terms.
 
+## Speed
+
+A command to an open browser takes 32 ms (a screenshot, 55 ms). The first call, which starts Chromium, takes 382 ms; Playwright's `playwright screenshot`, which starts a new browser each time, takes 442 ms. Measured with hyperfine on a local page, Intel Core Ultra 7 265K, Linux, 3 December 2026 (`make bench`).
+
 ## Build and test
 
 ```sh
