@@ -101,9 +101,11 @@ for (const [path, what] of [
     await h.run(...S, "close")
   })
 
-test("warning words in a long article are not a warning", async () => {
+test("warning words in a long article, or in a hidden alert, are not a warning", async () => {
   const r = await h.run("--session", "read", "open", s.url + "/article")
   assert.equal(r.code, 0, r.all)
+  const hidden = await h.run("--session", "read", "open", s.url + "/hidden-alert")
+  assert.equal(hidden.code, 0, hidden.all)
   await h.run("--session", "read", "close")
 })
 

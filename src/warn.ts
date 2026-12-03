@@ -43,12 +43,16 @@ export async function look(page: Page, status?: { code: number; url: string }): 
         const h = e as HTMLElement
         return h.offsetWidth > 100 && h.offsetHeight > 60 && getComputedStyle(h).visibility !== "hidden"
       }
-      // A warning box is short. A long dialog is content opened over the page.
+      // A warning box is short, and on show: a hidden one waiting for its turn (a site's "try again later" kept for
+      // later) is not a warning. A long dialog is content opened over the page.
       const boxes = [
         ...document.querySelectorAll(
           "[role=dialog],[role=alertdialog],[role=alert],[aria-modal=true],[aria-live=assertive]",
         ),
       ]
+        .filter(
+          (e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && e.getClientRects().length > 0,
+        )
         .map((e) => (e as HTMLElement).innerText || "")
         .filter((t) => t.length < 600)
         .join(" \n ")

@@ -99,6 +99,15 @@ async function key() {
           return send(200, page("One moment", "<p>Checking your browser.</p>"))
         case "/unusual":
           return send(200, page("Account", "<p>We noticed unusual activity on your account.</p>"))
+        case "/hidden-alert":
+          return send(
+            200,
+            page(
+              "Settings",
+              `<p>Saved.</p><div role=alert hidden>Too many requests, try again later.</div>
+              <div role=dialog style="display:none">Unusual activity on your account.</div>`,
+            ),
+          )
         case "/article":
           return send(
             200,

@@ -12,6 +12,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - A hyperfine benchmark, `make bench`, with its numbers in the README.
 
+### Fixed
+
+- A hidden alert or dialog no longer counts as a warning.
+
 ## [0.1.1] - 2026-11-29
 
 ### Changed
