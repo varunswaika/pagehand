@@ -31,8 +31,12 @@ export function unitMB(unit: string): number {
       try {
         for (const m of fs.readFileSync(`/proc/${pid}/smaps_rollup`, "utf8").matchAll(/^(?:Pss|SwapPss):\s+(\d+)/gm))
           kb += Number(m[1])
-      } catch {} // gone since the list was read
-  } catch {}
+      } catch {
+        // gone since the list was read
+      }
+  } catch {
+    // no unit: the count below
+  }
   return (
     Math.round(kb / 1024) ||
     Math.round(Number(systemctl("show", unit, "-p", "MemoryCurrent", "--value")) / 1048576) ||
