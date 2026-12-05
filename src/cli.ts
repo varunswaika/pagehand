@@ -67,6 +67,7 @@ export async function main(argv: string[]) {
   if ((cmd === "eval" || cmd === "fill-form") && args[at] === "--stdin")
     args.splice(at, args.length, fs.readFileSync(0, "utf8"))
   const r = await send({ profile, session, show, human, vault, args })
+  if (r.aside) process.stderr.write(r.aside.replace(/\n?$/, "\n"))
   // 0 and 5 and up are answers to act on, so they go to stdout; a failure (1 to 3) goes to stderr.
   if (r.out) (r.code === 0 || r.code >= 5 ? process.stdout : process.stderr).write(r.out + "\n")
   process.exit(r.code)
