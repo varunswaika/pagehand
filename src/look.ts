@@ -130,13 +130,31 @@ export async function snapshot(s: Session, p: Page, rest: string[]): Promise<str
   return out
 }
 
+const NAMED = (p: Page, n: string): Locator[] => [
+  p.getByLabel(n, { exact: true }),
+  p.getByPlaceholder(n, { exact: true }),
+  ...(
+    ["button", "link", "combobox", "textbox", "checkbox", "radio", "switch", "tab", "menuitem", "option"] as const
+  ).map((r) => p.getByRole(r, { name: n, exact: true })),
+]
+
 /**
  * The element a selector names. A ref the page has redrawn (a new element in its place) is found again by role and name
  * when it was named and one of a kind; anything else fails at once with what the page holds now, not after a wait.
  */
 export async function find(s: Session, p: Page, sel: string): Promise<Locator> {
   if (!sel) throw new Error("Which element? Give @eN from snapshot, a CSS selector, text=… or role=….")
-  if (!isRef(sel)) return p.locator(sel).first()
+  if (!isRef(sel)) {
+    const l = p.locator(sel).first()
+    if (await l.count().catch(() => 0)) return l
+    // Plain words that match no CSS ("Time zone") name a field or button by its label, placeholder or name.
+    for (const by of NAMED(p, sel))
+      if ((await by.count().catch(() => 0)) === 1) {
+        s.notes.push(`(found "${sel}" by its label or name.)`)
+        return by
+      }
+    return l
+  }
   const ref = sel.replace(/^@/, ""),
     info = s.refInfo.get(ref)
   if (!info) throw new Error(`Unknown ref: ${ref}. No snapshot of this page named it. Take a snapshot first.`)
