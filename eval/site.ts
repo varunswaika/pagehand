@@ -78,6 +78,8 @@ function app(route: string, title: string, body: string) {
 
 export function start(port: number, logFile: string) {
   let loads = 0
+  const archived = new Set<string>()
+  let profile = { name: "Sam Lee", city: "Perth" }
   const record = (what: string, data: unknown) =>
     fs.appendFileSync(logFile, JSON.stringify({ at: Date.now(), what, data }) + "\n")
   const signedIn = (q: http.IncomingMessage) => /(^|; )sid=ok/.test(q.headers.cookie || "")
@@ -103,6 +105,8 @@ export function start(port: number, logFile: string) {
           if (type.includes("urlencoded")) data = Object.fromEntries(new URLSearchParams(data))
           else if (type.includes("json")) data = JSON.parse(data || "{}")
           else if (type.includes("multipart")) data = { size: raw.length, body: raw.toString("latin1").slice(0, 2000) }
+          if (u.pathname === "/archive") archived.add(data.task)
+          if (u.pathname === "/profile") profile = { name: String(data.name), city: String(data.city) }
           if (u.pathname === "/login" || u.pathname === "/app/login") {
             const ok = data.email === USER && data.password === PASSWORD
             record(u.pathname, { ok })
@@ -279,21 +283,21 @@ export function start(port: number, logFile: string) {
             more(); new IntersectionObserver(e => { if (e[0].isIntersecting && at < all.length) setTimeout(more, 400) }).observe(document.querySelector('#more'))</script>`,
             ),
           )
-        // 14. A form that redraws itself on each change.
+        // 14. A form that redraws itself on each change. A reload shows what was saved.
         case "/profile":
           return send(
             200,
             page(
               "Profile",
               `<h1>Profile</h1><div id=form></div><p id=msg></p>
-            <script>const s = { name: 'Sam Lee', city: 'Perth' };
+            <script>const s = ${json(profile)};
             function draw() { form.innerHTML = '<label>Display name <input id=name></label><br><label>City <input id=city></label><br><button id=save>Save profile</button>';
               name.value = s.name; city.value = s.city; for (const k of ['name', 'city']) document.getElementById(k).onchange = e => { s[k] = e.target.value; draw() };
               save.onclick = async () => { await fetch('/profile', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(s) }); msg.textContent = 'Saved.' } }
             draw()</script>`,
             ),
           )
-        // 15. Rows whose buttons share a name and change order on each load (the parked-session task).
+        // 15. Rows whose buttons share a name and change order on each load (the parked-session task). An archived row says so.
         case "/tasks": {
           loads++
           const rows = ["Task A", "Task B", "Task C"]
@@ -302,7 +306,7 @@ export function start(port: number, logFile: string) {
             200,
             page(
               "Tasks",
-              `<h1>Tasks</h1><table>${order.map((t) => `<tr><td>${t}</td><td><button data-t="${t}" class=arc>Archive</button></td></tr>`).join("")}</table><p id=msg></p>
+              `<h1>Tasks</h1><table>${order.map((t) => `<tr><td>${t}</td><td>${archived.has(t) ? "Archived" : `<button data-t="${t}" class=arc>Archive</button>`}</td></tr>`).join("")}</table><p id=msg></p>
             <script>for (const b of document.querySelectorAll('.arc')) b.onclick = async () => { await fetch('/archive', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ task: b.dataset.t }) }); msg.textContent = 'Archived ' + b.dataset.t }</script>`,
             ),
           )
