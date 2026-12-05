@@ -4,7 +4,7 @@
 // run with eval could still copy a value somewhere else first. See SECURITY.md.
 
 /**
- * Page script that lists the values of every password and one-time-code field. A field once seen as one stays one: a
+ * Page script that counts the password and one-time-code fields and lists their values. A field once seen as one stays one: a
  * "show password" button makes it a text box, and its value must not come out then either. The set that remembers them
  * lives in the page, so the page could clear it; the page knows its own fields anyway.
  */
@@ -12,12 +12,13 @@ export const SECRET_FIELDS = `(() => {
   const key = Symbol.for('pagehand.secret')
   if (!window[key]) Object.defineProperty(window, key, { value: new WeakSet() })
   const once = window[key]
-  return (function all(root) {
+  const found = (function all(root) {
     return [...root.querySelectorAll('input'), ...[...root.querySelectorAll('*')].filter(e => e.shadowRoot).flatMap(e => all(e.shadowRoot))];
   })(document).filter(e => {
     if (e.type === 'password' || /(^|\\s)(current-password|new-password|one-time-code)(\\s|$)/i.test(e.getAttribute('autocomplete') || '')) once.add(e)
     return once.has(e)
-  }).map(e => e.value).filter(Boolean)
+  })
+  return { fields: found.length, values: found.map(e => e.value).filter(Boolean) }
 })()`
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
