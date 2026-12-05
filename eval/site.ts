@@ -2,20 +2,23 @@
 // a download), and a log of every form the site received, which the grader reads. NONCE makes each run's answers its
 // own, so an answer cannot come from an earlier run.
 //   node eval/site.ts <port> <log.jsonl>
+import crypto from "node:crypto"
 import fs from "node:fs"
 import http from "node:http"
 
 export const NONCE = process.env.NONCE || "0000"
 const n = (k: number) => String(((parseInt(NONCE, 36) * 7919 + k * 104729) % 90000) + 10000)
+/** A number from NONCE and k, spread evenly, for picking one of a few. */
+const h = (k: number) => crypto.createHash("sha1").update(`${NONCE}:${k}`).digest().readUInt32BE(0)
 
 // What a page shows, made from NONCE, so the grader knows the answers.
 export const REPORT = Array.from({ length: 30 }, (_, i) => ({
-  region: ["North", "South", "East", "West"][Math.floor(Number(n(i)) / 7) % 4],
+  region: ["North", "South", "East", "West"][h(i) % 4],
   amount: (Number(n(i + 40)) % 900) + 100,
 }))
 export const PRODUCTS = Array.from({ length: 27 }, (_, i) => ({
   name: `Product ${i + 1}`,
-  sale: Math.floor(Number(n(i + 80)) / 7) % 3 === 0,
+  sale: h(i + 80) % 3 === 0,
 }))
 export const ORDERS = Array.from({ length: 12 }, (_, i) => ({
   id: `ORD-${n(i + 120)}`,
