@@ -13,6 +13,12 @@ export const USER = "tester",
 const page = (title: string, body: string) =>
   `<!doctype html><html lang=en><title>${title}</title><body><h1>${title}</h1>${body}</body></html>`
 
+const FONT = `<style>@font-face{font-family:Never;src:url(/never.woff2)}h1{font-family:Never,sans-serif}</style>`
+const STUCK = `<button id=busy onclick="document.querySelector('#said').textContent='busy hit';const e=Date.now()+12000;while(Date.now()<e){}">Busy</button>
+<button id=off disabled>Off</button>
+<div style="position:relative;display:inline-block"><button id=under>Under</button><div id=cover style="position:absolute;inset:0"></div></div>
+<p id=said></p><script>window.EDITOR = { ready: true }</script>`
+
 const ACTIONS = `<div id=form></div><button id=re>Re-render</button>
 <div role=combobox id=cb aria-controls=lb aria-expanded=false tabindex=0>Pronouns: <span id=cbv>none</span></div>
 <ul id=lb role=listbox hidden><li role=option>he/him</li><li role=option>they/them</li></ul>
@@ -123,6 +129,14 @@ async function key() {
         // grows as it scrolls and a frame: what each action answers with.
         case "/actions":
           return send(200, page("Actions", ACTIONS))
+        // A button whose page stays busy after the click, one that is disabled, one under a cover, and a global of
+        // the page's own; and a web font that never loads.
+        case "/stuck":
+          return send(200, page("Stuck", STUCK))
+        case "/font":
+          return send(200, page("Font", FONT))
+        case "/never.woff2":
+          return // never answered: the font stays loading
         case "/data.json":
           return setTimeout(() => send(200, '{"n":7}', { "content-type": "application/json" }), 500)
         case "/other":

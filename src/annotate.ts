@@ -1,7 +1,7 @@
 // screenshot --annotate: the part of the page in view, each thing to act on outlined with its ref on a tag, and a legend
 // of the refs after. The labels are drawn over the page for the picture and taken away straight after.
 import type { Page } from "playwright"
-import { snap } from "./look.ts"
+import { shoot, snap } from "./look.ts"
 import type { Session } from "./session.ts"
 
 export async function annotate(s: Session, p: Page, to: string): Promise<string> {
@@ -40,14 +40,12 @@ export async function annotate(s: Session, p: Page, to: string): Promise<string>
     },
     [id, marks.map((i) => [i.ref, ...i.box!])] as [string, (string | number)[][]],
   )
-  try {
-    await p.screenshot({ path: to })
-  } finally {
-    await p.evaluate((id) => document.getElementById(id)?.remove(), id).catch(() => {})
-  }
+  const note = await shoot((timeout) => p.screenshot({ path: to, timeout })).finally(() =>
+    p.evaluate((id) => document.getElementById(id)?.remove(), id).catch(() => {}),
+  )
   for (const i of marks) s.known.add(i.ref)
   return (
-    `✓ Screenshot saved to ${to}\n` +
+    `✓ Screenshot saved to ${to}${note}\n` +
     (marks.map((i) => `  ${i.ref} ${i.role}${i.name ? ` "${i.name.slice(0, 60)}"` : ""}`).join("\n") ||
       "  (no labels: nothing to act on in view)")
   )

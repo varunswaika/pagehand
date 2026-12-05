@@ -285,6 +285,60 @@ export async function quiet(p: Page, since: number) {
   }
 }
 
+let fontless = 0
+/**
+ * Takes a picture. Playwright's screenshot first waits for the page's web fonts, and a font that never finishes loading
+ * holds it until it times out. So after 15 s of that it takes the picture without waiting for them, and says so.
+ */
+export async function shoot(take: (timeout: number) => Promise<unknown>): Promise<string> {
+  try {
+    await take(15000)
+    return ""
+  } catch (e) {
+    const log = String((e as Error)?.message || e)
+    if (!/waiting for fonts to load/.test(log) || /fonts loaded/.test(log)) throw e
+  }
+  // Playwright reads this as it takes each screenshot, so it is set only while this one is taken.
+  const KEY = "PW_TEST_SCREENSHOT_NO_FONTS_READY"
+  if (!fontless++) process.env[KEY] = "1"
+  try {
+    await take(20000)
+  } finally {
+    if (!--fontless) delete process.env[KEY]
+  }
+  return " (the page's fonts had not loaded in 15 s, so it was taken without them)"
+}
+
+/** Why an action's wait ran out, from Playwright's call log: the last thing it said of the element. */
+export function stuckOn(log: string[]): string {
+  for (const l of [...log].reverse()) {
+    const not = l.match(/element is not (visible|enabled|stable|editable)/)
+    if (not)
+      return {
+        visible: "it is not visible",
+        enabled: "it is disabled",
+        stable: "it kept moving",
+        editable: "it takes no typing",
+      }[not[1]]!
+    const over = l.match(/(<.*?>).*? intercepts pointer events/)
+    if (over) return `${over[1].slice(0, 80)} lies over it and takes the click`
+    if (/outside of the viewport/.test(l)) return "it is outside the view"
+    if (/not attached|detached/.test(l)) return "it left the page"
+  }
+  return ""
+}
+
+/** A click whose events went in, though the page then held Playwright past its time (a busy page, an upload, a slow
+ * navigation): it happened, so it is not a failure. */
+export function wentIn(e: unknown): boolean {
+  const text = String((e as Error)?.message || e)
+  if (!/Timeout \d+ms exceeded/.test(text)) return false
+  const steps = text
+    .split("\n")
+    .filter((l) => /(performing|retrying) \w+ action|\w+ action done|scheduled navigations/.test(l))
+  return /performing|done|scheduled/.test(steps.at(-1) || "")
+}
+
 /**
  * An action and what came of it: the action, a settle, the field read back, then new tabs, downloads, a navigation, or
  * the page's lines that changed (inline when eight or fewer). Once the action has run, nothing here fails it.
@@ -296,7 +350,7 @@ export async function receipt(
   act: () => Promise<unknown>,
   o: { field?: Locator; sel?: string } = {},
 ): Promise<string> {
-  const say = () => "✓ " + (typeof what === "function" ? what() : what)
+  const say = () => "✓ " + (typeof what === "function" ? what() : what) + busy
   const doc0 = await docOf(p)
   const base =
     (s.refPage === p && doc0 && s.refDoc === doc0 && s.after) ||
@@ -307,11 +361,16 @@ export async function receipt(
     loads: string[] = []
   const onDownload = (d: { suggestedFilename: () => string }) => loads.push(d.suggestedFilename())
   p.on("download", onDownload)
+  let busy = ""
   try {
     await act()
   } catch (e) {
-    p.off("download", onDownload)
-    throw e
+    if (!wentIn(e)) {
+      p.off("download", onDownload)
+      throw e
+    }
+    const secs = Math.round((Date.now() - since) / 1000)
+    busy = ` (it went in; the page was still busy ${secs} s later, as with an upload or a slow page: snapshot or screenshot shows how far it got)`
   }
   const after = async () => {
     await quiet(p, since)
@@ -362,7 +421,9 @@ export async function receipt(
   try {
     return await Promise.race([
       after(),
-      pause(8000).then(() => say() + " (the page was still busy after 8 s, so no receipt: snapshot shows it)"),
+      pause(busy ? 3000 : 8000).then(
+        () => say() + (busy ? "" : " (the page was still busy after 8 s, so no receipt: snapshot shows it)"),
+      ),
     ])
   } catch {
     return say()

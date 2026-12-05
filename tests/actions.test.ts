@@ -140,3 +140,25 @@ test("stats sums the run log, which holds no arguments", async () => {
   const text = logs.map((f) => fs.readFileSync(path.join(h.dir, "runs", f), "utf8")).join("")
   assert.ok(!text.includes("Pin-Secret-4") && !text.includes("private-words") && !text.includes("#del"), text)
 })
+
+test("a click that went in on a busy page says so; one that could not says why", async () => {
+  await h.run("open", s.url + "/stuck")
+  const busy = await out("click", "#busy")
+  assert.match(busy, /^✓ clicked #busy \(it went in; the page was still busy \d+ s later/, busy)
+  assert.match(await out("get", "text", "#said"), /busy hit/)
+  assert.match(
+    await out("click", "#off"),
+    /Timeout 10000ms exceeded\. It was waiting for locator\('#off'\)\S*, and it is disabled\./,
+  )
+  assert.match(await out("click", "#under"), /and <div id="cover"> lies over it and takes the click\./)
+})
+
+test("a screenshot does not wait forever for a web font", async () => {
+  await h.run("open", s.url + "/font")
+  const shot = path.join(h.dir, "font.png")
+  assert.match(
+    await out("screenshot", shot),
+    /✓ Screenshot saved to .*font\.png \(the page's fonts had not loaded in 15 s/,
+  )
+  assert.ok(fs.statSync(shot).size > 0)
+})
