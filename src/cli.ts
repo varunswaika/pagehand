@@ -24,6 +24,7 @@ export async function main(argv: string[]) {
     session = process.env.PAGEHAND_SESSION || "default",
     show = false,
     human = false,
+    ads = false,
     vault: "rbw" | "bw" | undefined
   const args: string[] = []
   for (let i = 0; i < argv.length; i++) {
@@ -38,6 +39,7 @@ export async function main(argv: string[]) {
       vault = v
     } else if (a === "--show") show = true
     else if (a === "--human") human = true
+    else if (a === "--ads") ads = true
     else if (a === "-h" || a === "--help") args.push("help")
     else if (a === "-v" || a === "--version") args.push("version")
     else if (a.startsWith("-")) fail(`Unknown flag: ${a}. Run pagehand help.`)
@@ -66,7 +68,7 @@ export async function main(argv: string[]) {
   const at = cmd === "eval" && args[1] === "--main" ? 2 : 1
   if ((cmd === "eval" || cmd === "fill-form") && args[at] === "--stdin")
     args.splice(at, args.length, fs.readFileSync(0, "utf8"))
-  const r = await send({ profile, session, show, human, vault, args })
+  const r = await send({ profile, session, show, human, ads, vault, args })
   if (r.aside) process.stderr.write(r.aside.replace(/\n?$/, "\n"))
   // 0 and 5 and up are answers to act on, so they go to stdout; a failure (1 to 3) goes to stderr.
   if (r.out) (r.code === 0 || r.code >= 5 ? process.stdout : process.stderr).write(r.out + "\n")

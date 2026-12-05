@@ -5,6 +5,7 @@ import fs from "node:fs"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
+import { createHash } from "node:crypto"
 import type { Browser, BrowserContext, Page } from "playwright"
 import { addon, NAME, say, type Backend, type Kit } from "./addon.ts"
 import { annotate } from "./annotate.ts"
@@ -36,6 +37,7 @@ import { passkey, signin } from "./signin.ts"
 import { vaultOf } from "./vault.ts"
 import { broken, look, siteOf, warning } from "./warn.ts"
 import { bare, listen, network } from "./watch.ts"
+import { block, unblock } from "./block.ts"
 
 export interface Request {
   session: string
@@ -48,6 +50,8 @@ export interface Request {
   bwSession?: string
   /** Keep this session's page errors from now on. */
   debug?: boolean
+  /** Let this session load ads, trackers and video, from now on. */
+  ads?: boolean
   /** An add-on's own fields. */
   [more: string]: unknown
 }
@@ -100,6 +104,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     lock = lockOf(tag)
   const IDLE = config.idleMinutes * 60000,
     PARK = fresh ? ms("PAGEHAND_PARK_MS", config.parkMinutes * 60000) : 0,
+    NAP = fresh && config.nap ? 1 : 0,
     WAIT = config.waitSeconds * 1000,
     ABANDON = config.abandonMinutes * 60000
   const log = (line: string) => console.error(new Date().toTimeString().slice(0, 8), line)
@@ -146,6 +151,9 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => stop("signal").then(() => quit()))
 
   let browser: Browser | null = null
+  // The fresh browser while every session is parked: its Chromium is stopped, and the next command starts it again.
+  let asleep = false
+  let waking: Promise<void> | null = null
   let shared: BrowserContext | null = null
   let backend: Backend | null = null
   const sessions = new Map<string, Session>()
@@ -161,6 +169,16 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     Object.entries(readJSON(RESUME)).filter(([, v]: [string, any]) => !v?.at || Date.now() - v.at < 86400000),
   )
   fs.rmSync(RESUME, { force: true })
+  // The parked sessions' cookies and storage, kept while the browser is stopped for idling. They hold sign-ins, so the
+  // file is the user's alone and goes in the runtime folder, which is memory and is gone at a reboot.
+  const HELD = path.join(
+    process.env.XDG_RUNTIME_DIR || RUN,
+    `pagehand-${tag}-${createHash("sha1").update(RUN).digest("hex").slice(0, 8)}.parked.json`,
+  )
+  const held: Record<string, any> = Object.fromEntries(
+    Object.entries(readJSON(HELD)).filter(([, v]: [string, any]) => Date.now() - (v?.at || 0) < 86400000),
+  )
+  fs.rmSync(HELD, { force: true })
   let last = Date.now(),
     ending = false
   const kit: Kit = {
@@ -194,7 +212,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       backend = addon.backend(kit, engine)
       browser = await backend.start()
       if (!fresh) shared = browser.contexts()[0]
-      browser.on("disconnected", () => ending || quit())
+      browser.on("disconnected", () => ending || asleep || quit())
       return
     }
     const launch = { headless: !show, ...(config.executablePath ? { executablePath: config.executablePath } : {}) }
@@ -206,7 +224,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         viewport: { width: 1440, height: 900 },
       })
     }
-    if (browser) browser.on("disconnected", () => ending || quit())
+    if (browser) browser.on("disconnected", () => ending || asleep || quit())
     else shared!.on("close", () => ending || quit())
   })()
   started.catch((e: any) => {
@@ -251,7 +269,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   log(`started ${profile}${show ? " with a window" : ""}`)
   prune()
 
-  setInterval(sweep, ms("PAGEHAND_SWEEP_MS", 30000)).unref()
+  setInterval(sweep, ms("PAGEHAND_SWEEP_MS", 10000)).unref()
   // The memory watch starts once the browser has: a browser still starting must not be stopped under its first command.
   started.then(
     () => {
@@ -338,6 +356,28 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   // A fresh session idle for the park time is parked; one parked a day goes. On a profile others drive, a session
   // idle for the idle time loses its tabs. A browser no one has used for its idle time stops, and keeps where each
   // session was for its next command.
+  // With every session parked nothing needs Chromium, so it stops, and starts again for the next command. That is
+  // some 300 MB back for the cost of a start (about 0.7 s). The server stays, with the parked sessions' state.
+  async function nap() {
+    if (!fresh || !backend || !NAP || asleep || ending || !browser || !sessions.size) return
+    for (const s of sessions.values()) if (!s.parked || s.busy || s.inflight) return
+    asleep = true
+    browser = null
+    await backend.stop(true).catch(() => {})
+    log("nap: every session is parked, so the browser stopped")
+  }
+  async function wake() {
+    if (!asleep) return
+    waking ||= (async () => {
+      const b = await backend!.start()
+      b.on("disconnected", () => ending || asleep || quit())
+      browser = b
+      asleep = false
+      log("nap over: the browser started again")
+    })().finally(() => (waking = null))
+    await waking
+  }
+
   async function sweep() {
     for (const s of [...sessions.values()])
       if (PARK && !s.parked && quiet(s) > PARK) await parkOnQueue(s)
@@ -346,6 +386,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         logRun(s.name, "close", Date.now(), { code: 0, out: "", cls: "idle-close" })
         await end(s)
       }
+    await nap()
     const after = addon.stopAfter ? addon.stopAfter(kit) * 60000 : IDLE
     if (Date.now() - Math.max(last, ...[...sessions.values()].map((s) => s.until || 0)) > after) {
       keepResume("idle")
@@ -367,6 +408,14 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       kept[s.name] = { url, view: s.view, media: s.media, inits: s.inits, why, at: Date.now() }
     }
     if (Object.keys(kept).length) fs.writeFileSync(RESUME, JSON.stringify(kept), { mode: 0o600 })
+    const parked: Record<string, unknown> = {}
+    if (fresh)
+      for (const s of sessions.values())
+        if (s.parked) {
+          const { tabs, current, state, nextId, at } = s.parked
+          parked[s.name] = { tabs, current, state, nextId, at }
+        }
+    if (Object.keys(parked).length) fs.writeFileSync(HELD, JSON.stringify(parked), { mode: 0o600 })
   }
 
   // Parking: a session that has sat idle gives back its tabs' memory. Its cookies, storage, tabs and scroll are kept
@@ -732,11 +781,17 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         media: back?.media || {},
         inits: back?.inits || [],
         debug: false,
+        ads: !!req.ads,
       }
       const made: Session = s
       sessions.set(name, s)
-      s.queue = context(s)
-      if (back?.url && back.url !== "about:blank")
+      const was = held[name]
+      delete held[name]
+      if (was)
+        // Parked by the browser's idle stop: the next command reopens its tabs as a park does.
+        s.parked = { ...was, refs: new Map(), known: new Set(), seen: null, after: null }
+      else s.queue = context(s)
+      if (!was && back?.url && back.url !== "about:blank")
         s.queue = s.queue.then(async () => {
           // A profile may have reopened its own tabs at its start: one at the address is taken rather than doubled.
           made.current = own(made).find((p) => p.url() === back.url) || (await made.context.newPage())
@@ -763,6 +818,11 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     if (req.debug && !ses.debug) {
       ses.debug = true
       ses.queue = ses.queue.then(() => own(ses).forEach((q) => debugOn(ses, q)))
+    }
+    // --ads loads ads and trackers from here on, until the session closes.
+    if (req.ads && !ses.ads) {
+      ses.ads = true
+      if (fresh) ses.queue = ses.queue.then(() => (ses.parked ? undefined : unblock(ses.context)))
     }
     const shown =
       req.show && !show
@@ -791,6 +851,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     s.refPage = undefined
     s.after = s.seen = null
     s.fills = []
+    if (fresh) await wake()
     if (!fresh) {
       s.context = shared || browser!.contexts()[0]
       claim(s)
@@ -805,6 +866,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       ...addon.contextOptions?.(kit, s),
     })
     for (const source of s.inits) await s.context.addInitScript(source)
+    if (config.blockAds && !s.ads) await block(s.context)
   }
 
   // --debug: the tab's uncaught errors, console errors and browser log errors, heard over CDP.

@@ -7,6 +7,7 @@ Usage: pagehand [--profile <name>] [--session <name>] [--show] [--human] [--vaul
   --session <name>  your session (default: $PAGEHAND_SESSION, else "default").
   --show            give the browser a window (on its first start).
   --human           move, type and scroll at a person's pace.
+  --ads             load this session's ads, trackers and video (blocked by default, so pages are lighter and faster).
   --vault rbw|bw    the vault command for signin and passkey (default: rbw, or "vault" in the config).
 
 Page:    open <url> | back | reload | snapshot [-i] [--diff] [-s <sel>] [--max <chars>]

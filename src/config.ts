@@ -19,6 +19,11 @@ export interface Config {
   /** A fresh-browser session idle this long is parked: its tabs close, and its next command reopens them where they
    * were, with its cookies and storage. 0 keeps every session open. */
   parkMinutes: number
+  /** A fresh-browser session does not load ads, trackers and video, unless run with --ads. */
+  blockAds: boolean
+  /** The fresh browser stops while every session is parked, and starts again for the next command. */
+  nap: boolean
+  /** A few seconds after a fresh-browser session's command its pages give back script memory they are done with. */
   /** How many sessions the fresh browser holds open at once. Parked sessions don't count. */
   sessions: number
   /** One session drives a profile at a time, and the rest wait in line. Off: each session on a profile has its own window. */
@@ -37,7 +42,9 @@ export const DEFAULTS: Config = {
   vault: "rbw",
   idleMinutes: 10,
   memoryMB: 3072,
-  parkMinutes: 2,
+  parkMinutes: 1,
+  blockAds: true,
+  nap: true,
   sessions: 12,
   oneDriver: false,
   waitSeconds: 90,

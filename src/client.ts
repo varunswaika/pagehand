@@ -104,6 +104,7 @@ export interface Run {
   session: string
   show: boolean
   human: boolean
+  ads?: boolean
   vault?: "rbw" | "bw"
   args: string[]
 }
@@ -155,6 +156,7 @@ export async function send(o: Run): Promise<Reply> {
     args: o.args,
     cwd: process.cwd(),
     human: o.human,
+    ads: o.ads,
     show: o.show,
     vault: o.vault,
     bwSession: process.env.BW_SESSION,

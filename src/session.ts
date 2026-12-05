@@ -40,6 +40,8 @@ export interface Session extends Pointer {
   busy: boolean
   until: number
   human: boolean
+  /** Loads ads and trackers (--ads), where the fresh browser blocks them. */
+  ads?: boolean
   /** What a site warned with. While set, only reading commands run, until close. */
   halted: string
   webauthn: WebAuthn | null
