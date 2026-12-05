@@ -24,6 +24,8 @@ export interface Kit {
   log: (line: string) => void
   why: (e: unknown) => string
   go: (s: Session, p: Page, url: string) => Promise<string>
+  /** The line open adds after a page loads: its HTTP status and h1, and a ⚠ line when it looks like an error page. */
+  about: (p: Page) => Promise<string>
   page: (s: Session) => Promise<Page>
   tabId: (s: Session, p: Page) => string
   /** Leaves the profile on one empty tab. */

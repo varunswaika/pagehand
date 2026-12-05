@@ -159,6 +159,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     log,
     why,
     go: (s, p, url) => go(s, p, url),
+    about: async (p) => (await about(p)).line,
     page: (s) => page(s),
     tabId: (s, p) => tabId(s, p),
     blank: () => blank(),
