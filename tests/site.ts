@@ -27,7 +27,7 @@ const ACTIONS = `<div id=form></div><button id=re>Re-render</button>
 <label>Email <input id=email placeholder="you@example.com"></label>
 <label>Pin <input type=password id=pin></label>
 <button id=del>Delete</button><button id=ask>Name</button><button id=oops>Break</button><p id=out></p>
-<button id=load>Load</button><p id=got></p>
+<button id=load>Load</button><button id=ping>Ping</button><p id=got></p>
 <a href="/other" target=_blank>Other tab</a> <a href="/file.txt">Get file</a>
 <table><tr><th>Name</th><th>Qty</th></tr><tr><td>Seeds</td><td>3</td></tr></table>
 <iframe srcdoc="<button onclick=&quot;this.textContent='hit'&quot;>Inner</button>"></iframe>
@@ -42,6 +42,7 @@ del.onclick = () => { out.textContent = confirm('Delete?') ? 'deleted' : 'kept';
 ask.onclick = () => { out.textContent = 'hello ' + prompt('Your name?'); };
 oops.onclick = () => { setTimeout(() => { throw new Error('page broke') }) };
 load.onclick = async () => { got.textContent = 'got ' + (await (await fetch('/data.json?q=private-words')).json()).n; };
+ping.onclick = async () => { await fetch('/data.json?ping', { method: 'POST' }); got.textContent = 'pinged'; };
 let n = 0; const more = () => { for (let i = 0; i < 10; i++) feed.insertAdjacentHTML('beforeend', '<li class=item><b>' + (++n) + '</b></li>'); };
 more(); addEventListener('scroll', () => { if (innerHeight + scrollY > document.body.scrollHeight - 300) setTimeout(() => n < 30 && more(), 100); });
 </script>`
