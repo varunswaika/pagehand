@@ -123,7 +123,7 @@ export async function send(o: Run): Promise<Reply> {
     const names = profileNames()
     const held = found.filter((i) => holderOf(i, names))
     const it = found.length === 1 ? found[0] : held.length === 1 ? held[0] : null
-    if (!it) return { code: 1, out: several(host, found, `pagehand signin "<vault item>" ${url}`) }
+    if (!it) return { code: 2, out: several(host, found, `pagehand signin "<vault item>" ${url}`) }
     profile = holderOf(it, names) || slug(it.name)
     o = { ...o, args: ["signin", it.name, url] }
   }

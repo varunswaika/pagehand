@@ -27,7 +27,8 @@ test("a locked vault needs a person", async () => {
   h.vault(s.items, true)
   await h.run("profiles", "add", "code")
   const r = await h.run("--profile", "code", "signin", "Code site", s.url + "/login")
-  assert.match(r.all, /needs a person: the vault is locked\. Run: rbw unlock/)
+  assert.equal(r.code, 6, r.all)
+  assert.match(r.out, /needs a person: the vault is locked\. Run: rbw unlock/)
   h.vault(s.items)
 })
 
@@ -83,15 +84,15 @@ test("a passkey whose vault keeps a counter is refused", async () => {
   const P = ["--vault", "bw", "--profile", "key-site"]
   await h.run(...P, "open", s.url + "/pk/settings")
   const r = await h.run(...P, "passkey", "Counted site")
-  assert.equal(r.code, 0)
-  assert.match(r.out, /keeps a sign count/)
+  assert.equal(r.code, 1, r.all)
+  assert.match(r.err, /keeps a sign count/)
   await h.run(...P, "close")
 })
 
 test("signin <url>: the item by the site, the profile its own; several items need a name", async () => {
   // Three items share localhost. Code site is held by the profile code, Key site by key-site.
   let r = await h.run("signin", s.url + "/login")
-  assert.equal(r.code, 1, r.all)
+  assert.equal(r.code, 2, r.all)
   assert.match(r.err, /3 vault items match localhost: "Code site", "Key site", "Counted site"\. Name one once/)
   s.state.signedIn = s.state.coded = false
   r = await h.run("--profile", "code", "signin", s.url + "/login")
@@ -113,6 +114,13 @@ test("signin <url>: the item by the site, the profile its own; several items nee
   const held = JSON.parse(fs.readFileSync(path.join(h.dir, "profiles", ".vault-items.json"), "utf8"))
   assert.deepEqual(Object.keys(held).sort(), ["code", "key-site"])
   assert.ok(!JSON.stringify(held).includes(PASSWORD))
+})
+
+test("a sign-in that did not happen does not exit 0: not found is 2", async () => {
+  const r = await h.run("--profile", "code", "signin", "No such item")
+  assert.equal(r.code, 2, r.all)
+  assert.match(r.err, /✗ not found: no vault item named "No such item"/)
+  await h.run("--profile", "code", "close")
 })
 
 test("an unknown profile fails at once, naming near ones", async () => {

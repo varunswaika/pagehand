@@ -8,6 +8,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - `eval --main` runs in the page's own world, where its scripts' globals are. Engines like patchright run `eval` apart from them.
 
+### Changed
+
+- A sign-in that did not happen no longer exits 0: needs a person is 6, not found (or several items, unnamed) is 2, any other failure 1. Exit codes 5 and up print to stdout, as answers to act on.
+
 ### Fixed
 
 - A click whose page stays busy afterwards (an upload, a slow page) answers ✓ and says it went in, instead of a timeout.
