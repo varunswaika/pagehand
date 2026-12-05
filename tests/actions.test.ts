@@ -152,6 +152,7 @@ test("a click that went in on a busy page says so; one that could not says why",
   )
   const fill = await h.run("--human", "fill", "#slow", "words")
   assert.equal(fill.code, 1, "a fill whose focus click hung said it was done: " + fill.all)
+  assert.match(fill.all, /the click on it went in, but the page stayed busy/)
   assert.match(fs.readFileSync(path.join(h.dir, "run", "fresh.log"), "utf8"), /click: went in, then the page held it/)
   assert.match(await out("click", "#nowhere"), /and nothing on the page matches it\./)
   assert.match(await out("click", "#under"), /and <div id="cover"> lies over it and takes the click\./)

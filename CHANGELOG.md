@@ -4,6 +4,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `eval --main` runs in the page's own world, where its scripts' globals are. Engines like patchright run `eval` apart from them.
+
+### Fixed
+
+- A click whose page stays busy afterwards (an upload, a slow page) answers ✓ and says it went in, instead of a timeout.
+- A click or read that times out says why: nothing matches, or the element is disabled, hidden, moving or covered.
+- A screenshot no longer fails on a page whose web fonts never load. After 15 s it is taken without them, and says so.
+
 ### Changed
 
 - Several sessions drive a profile at once, each in its own window, so one session's tabs never hide another's. A tab a session's page opens is its own. A sign-in waits only while another session signs in to the same site. `oneDriver: true` (or an add-on's `oneDriver` hook) keeps one driver with a waiting line.
