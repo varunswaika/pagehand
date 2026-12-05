@@ -282,6 +282,11 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     return addon.scrub ? addon.scrub(out) : out
   }
   const mins = (t: number) => Math.round((Date.now() - t) / 60000)
+  // How long ago, in words: seconds under two minutes, else minutes.
+  const idleFor = (t: number) => {
+    const secs = Math.round((Date.now() - t) / 1000)
+    return secs < 120 ? `${secs} s` : `${Math.round(secs / 60)} min`
+  }
   const memory = () => (backend?.memory ? backend.memory() : treeMB())
 
   // leave: the last session closed it. Returns words for the closing answer.
@@ -420,7 +425,8 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       seen: s.seen,
       after: s.after,
       nextId: s.nextId,
-      at: Date.now(),
+      // Idle from its last command, not from the park, so the reopen line says how long the agent was away.
+      at: s.last || Date.now(),
     }
     await shut(s, pages)
     s.current = null
@@ -492,7 +498,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     s.aside += say(
       "unpark",
       { minutes: mins(k.at), url: where, cookies, signedOut: out, lost: lost.join(", "), changed },
-      `↻ Reopened${where}: this session sat idle ${mins(k.at)} min, so its tabs were closed to save memory. ${held}` +
+      `↻ Reopened${where}: this session sat idle ${idleFor(k.at)}, so its tabs were closed to save memory. ${held}` +
         (lost.length ? ` ${lost.join(", ")} did not load again.` : "") +
         (changed ? " The page reads differently now: take a snapshot before using old refs." : "") +
         "\n",

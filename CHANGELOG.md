@@ -17,6 +17,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `upload` says the files the input now holds, not "no change".
 - `screenshot --widths` lays the page out at each width named, even where the browser shows scrollbars, so a 390 picture is 390 wide.
 - A `<sel>` in plain words that matches no CSS (`select "Time zone" Perth`) finds the one field or button with that label, placeholder or name, at once rather than after a 10 s wait.
+- The reopen line after a park says how long the session sat idle since its last command, in seconds under two minutes, rather than "0 min".
 - `fill`, `type`, `select`, and a click on a button or link, first leave the field last typed in, so a form that redraws itself on change redraws before the next field is found.
 
 - Several sessions drive a profile at once, each in its own window, so one session's tabs never hide another's. A tab a session's page opens is its own. A sign-in waits only while another session signs in to the same site. `oneDriver: true` (or an add-on's `oneDriver` hook) keeps one driver with a waiting line.
