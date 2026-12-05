@@ -74,6 +74,8 @@ export interface Session extends Pointer {
   view: { width: number; height: number; scale: number }
   media: { colorScheme?: "light" | "dark"; reducedMotion?: "reduce" }
   inits: string[]
+  /** A command dropped at its deadline that has not ended yet. The next command waits a little for it. */
+  inflight?: Promise<void>
   /** A command asked for --debug, so the session keeps its page errors. */
   debug: boolean
 }

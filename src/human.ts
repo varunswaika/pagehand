@@ -12,6 +12,16 @@ export interface Point {
 }
 export interface Pointer {
   mouse?: Point
+  /** The command now running. */
+  turn?: Turn
+}
+/** A command's turn. dropped: it ran past its deadline and was answered, so it must do nothing more on the page. */
+export interface Turn {
+  dropped: boolean
+}
+/** Stops a dropped command before its next step on the page. Take the turn when the step's command starts. */
+export function going(turn: Turn | undefined) {
+  if (turn?.dropped) throw new Error("The command was dropped at its deadline, so it stopped here.")
 }
 /** A mouse path of your own to a thing `width` wide, in place of the slight curve; it returns where the mouse ends. */
 export type Path = (p: Page, from: Point, to: Point, width: number) => Promise<Point>
@@ -31,11 +41,13 @@ export async function glide(s: Pointer, p: Page, x: number, y: number) {
 
 /** A hand's drag: to the start, press, out on an ease-out with a pixel of shake, and let go. */
 export async function haul(s: Pointer, p: Page, a: Point, b: Point) {
+  const turn = s.turn
   await glide(s, p, a.x, a.y)
   await pause(rnd(150, 400))
   await p.mouse.down()
   await pause(rnd(100, 200))
   for (let i = 1, n = 28; i <= n; i++) {
+    if (turn?.dropped) break
     const e = 1 - Math.pow(1 - i / n, 3),
       j = i < n ? 1 : 0
     await p.mouse.move(a.x + (b.x - a.x) * e + j * rnd(-1, 1), a.y + (b.y - a.y) * e + j * rnd(-1, 1))
@@ -56,8 +68,10 @@ export async function settle(s: Pointer, p: Page) {
 export async function wheel(s: Pointer, p: Page, dx: number, dy: number) {
   const v = await view(p)
   if (!s.mouse) await glide(s, p, v.width / 2, v.height / 2)
+  const turn = s.turn
   let left = Math.abs(dx || dy)
   while (left > 0) {
+    going(turn)
     const step = Math.min(left, rnd(80, 170))
     await p.mouse.wheel(dx ? Math.sign(dx) * step : 0, dy ? Math.sign(dy) * step : 0)
     left -= step
@@ -68,7 +82,8 @@ export async function wheel(s: Pointer, p: Page, dx: number, dy: number) {
 /** Scrolls a thing into the middle of the view and moves the mouse onto it, by `path` if given. Returns where on it the
  * mouse is. */
 export async function reach(s: Pointer, el: Locator, path?: Path) {
-  const p = el.page()
+  const p = el.page(),
+    turn = s.turn
   await el.waitFor({ state: "visible", timeout: 10000 })
   const v = await view(p)
   let was = NaN
@@ -82,6 +97,7 @@ export async function reach(s: Pointer, el: Locator, path?: Path) {
     await wheel(s, p, 0, Math.sign(mid - v.height / 2) * Math.min(Math.abs(mid - v.height / 2), rnd(120, 260)))
   }
   await pause(rnd(400, 1500))
+  going(turn)
   const b = await el.boundingBox()
   if (!b) return null
   const at = { x: b.width * rnd(0.3, 0.7), y: b.height * rnd(0.3, 0.7) }
@@ -92,14 +108,17 @@ export async function reach(s: Pointer, el: Locator, path?: Path) {
 }
 
 export async function press(s: Pointer, el: Locator, t: { timeout: number }, path?: Path) {
+  const turn = s.turn
   const at = await reach(s, el, path)
   await pause(rnd(60, 220))
+  going(turn)
   await el.click({ ...t, delay: rnd(40, 120), ...(at ? { position: at } : {}) })
 }
 
 /** Types text key by key. With clear, the field is emptied first. */
 export async function keys(s: Pointer, el: Locator, text: string, clear: boolean, t: { timeout: number }) {
-  const p = el.page()
+  const p = el.page(),
+    turn = s.turn
   // A date, colour or file field takes no keys, so it is set directly.
   const type = await el.evaluate((e) => (e as HTMLInputElement).type || "", undefined, t)
   if (clear && /^(date|time|datetime-local|month|week|color|range|file|checkbox|radio)$/.test(type))
@@ -116,6 +135,7 @@ export async function keys(s: Pointer, el: Locator, text: string, clear: boolean
     await p.keyboard.press("Backspace")
   }
   for (const ch of text) {
+    going(turn)
     await p.keyboard.type(ch)
     await pause(
       rnd(45, 150) +

@@ -1,6 +1,6 @@
 // Choosing from a dropdown, native or custom, and filling many fields at once.
 import type { ElementHandle, Locator, Page } from "playwright"
-import { glide, keys, pause, press, rnd } from "./human.ts"
+import { glide, going, keys, pause, press, rnd } from "./human.ts"
 import { again, docOf, find, quiet, reads, remember, shows } from "./look.ts"
 import type { Session } from "./session.ts"
 import { isRef } from "./snapshot.ts"
@@ -180,7 +180,9 @@ export async function fillForm(s: Session, p: Page, text: string, t: T, file: (f
   const doc = await docOf(p),
     since = Date.now(),
     done: { n: string; l: Locator; kind: string; value: unknown }[] = []
+  const turn = s.turn
   for (const f of spec) {
+    going(turn)
     const n = String(f.target ?? f.field ?? f.label ?? "")
     try {
       const l = await target(n),
