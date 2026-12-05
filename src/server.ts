@@ -429,27 +429,39 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     s.current = cur
     s.seen = k.seen
     log(`${s.name}: unparked after ${mins(k.at)} min`)
-    if (lost.length)
-      s.said += say(
-        "unpark-lost",
-        { urls: lost.join(", ") },
-        `(This session sat idle, so its tabs were closed to save memory. ${lost.join(", ")} did not load again. Take a snapshot.)\n`,
-      )
-    if (!cur || away || k.refTab !== k.current || !k.refs.size || cur.url() === "about:blank") return
-    const look = await snap(s, cur).catch(() => null)
-    if (!look) return
-    for (const [r, i] of [...s.refInfo]) {
-      const o = k.refs.get(r)
-      if (!o || o.role !== i.role || o.name !== i.name) s.refInfo.delete(r)
+    // One line, always, so an agent knows its tabs were reopened, and whether a sign-in held.
+    const cookies = (k.state?.cookies || []).length,
+      was = k.tabs.find((t) => t.id === k.current)?.url || "",
+      SIGNIN = /\/(log-?in|sign-?in|auth|sso)\b/i,
+      out = !!cur && !away && SIGNIN.test(cur.url()) && !SIGNIN.test(was)
+    let changed = false
+    if (cur && !away && k.refTab === k.current && k.refs.size && cur.url() !== "about:blank") {
+      const look = await snap(s, cur).catch(() => null)
+      if (look) {
+        for (const [r, i] of [...s.refInfo]) {
+          const o = k.refs.get(r)
+          if (!o || o.role !== i.role || o.name !== i.name) s.refInfo.delete(r)
+        }
+        s.known = k.known
+        s.after = look.lines
+        changed = !!k.after && k.after.join("\n") !== look.lines.join("\n")
+      }
     }
-    s.known = k.known
-    s.after = look.lines
-    if (k.after && k.after.join("\n") !== look.lines.join("\n"))
-      s.said += say(
-        "unpark-changed",
-        { url: cur.url() },
-        `(This session sat idle, so its tab was closed to save memory, and it has reopened at ${cur.url()}. The page reads differently now: take a snapshot before using old refs.)\n`,
-      )
+    const where = away ? "" : cur ? ` at ${cur.url()}` : ""
+    const many = `${cookies} cookie${cookies === 1 ? "" : "s"}`
+    const held = !cookies
+      ? "It had no cookies."
+      : out
+        ? `Its ${many} came back, but the page now asks to sign in: sign in again.`
+        : `Its ${many} came back, so a sign-in it had holds.`
+    s.said += say(
+      "unpark",
+      { minutes: mins(k.at), url: where, cookies, signedOut: out, lost: lost.join(", "), changed },
+      `↻ Reopened${where}: this session sat idle ${mins(k.at)} min, so its tabs were closed to save memory. ${held}` +
+        (lost.length ? ` ${lost.join(", ")} did not load again.` : "") +
+        (changed ? " The page reads differently now: take a snapshot before using old refs." : "") +
+        "\n",
+    )
   }
   // sessionStorage lives with a tab, so a reopened tab gets it back before the page loads: the address is first
   // answered with an empty page here, the storage set, and then the page loaded for real.
