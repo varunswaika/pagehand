@@ -313,6 +313,7 @@ export async function shoot(take: (timeout: number) => Promise<unknown>): Promis
  * none. */
 export function stuckOn(log: string[]): string {
   if (!log.some((l) => /locator resolved to/.test(l))) return "nothing on the page matches it"
+  if (landed(log)) return "the click on it went in, but the page stayed busy"
   for (const l of [...log].reverse()) {
     const not = l.match(/element is not (visible|enabled|stable|editable)/)
     if (not)
@@ -333,6 +334,7 @@ export function stuckOn(log: string[]): string {
 /** The last steps of an action's call log, for the profile's log: what it was doing when time ran out. */
 export function steps(e: unknown): string {
   return String((e as Error)?.message || e)
+    .replace(new RegExp(String.fromCharCode(27) + "\\[\\d+m", "g"), "")
     .split("\n")
     .filter((l) =>
       /(attempting|performing|retrying) \w+ action|\w+ action done|element is|intercepts|scheduled navigations/.test(l),
@@ -342,15 +344,17 @@ export function steps(e: unknown): string {
     .join("; ")
 }
 
+/** The call log shows the click performed (or done), and nothing tried after it. */
+function landed(log: string[]): boolean {
+  const steps = log.filter((l) => /(performing|retrying) \w+ action|\w+ action done|scheduled navigations/.test(l))
+  return /performing|done|scheduled/.test(steps.at(-1) || "")
+}
+
 /** A click whose events went in, though the page then held Playwright past its time (a busy page, an upload, a slow
  * navigation): it happened, so it is not a failure. */
 export function wentIn(e: unknown): boolean {
   const text = String((e as Error)?.message || e)
-  if (!/Timeout \d+ms exceeded/.test(text)) return false
-  const steps = text
-    .split("\n")
-    .filter((l) => /(performing|retrying) \w+ action|\w+ action done|scheduled navigations/.test(l))
-  return /performing|done|scheduled/.test(steps.at(-1) || "")
+  return /Timeout \d+ms exceeded/.test(text) && landed(text.split("\n"))
 }
 
 /**
