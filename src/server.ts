@@ -453,7 +453,9 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     const tabs: NonNullable<Session["parked"]>["tabs"] = []
     for (const p of pages) {
       const at = await Promise.race([
-        p.evaluate(() => [scrollY, JSON.stringify(Object.entries(sessionStorage))] as const).catch(() => null),
+        p.url() === "about:blank"
+          ? Promise.resolve([0, "[]"] as const)
+          : p.evaluate(() => [scrollY, JSON.stringify(Object.entries(sessionStorage))] as const).catch(() => null),
         pause(3000).then(() => null),
       ])
       if (!at) return false
@@ -487,6 +489,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   // as a reopen sets it again. A tab that will not answer counts as written into.
   const wrote = new WeakMap<Page, string>()
   async function unsaved(s: Session, p: Page): Promise<boolean> {
+    if (p.url() === "about:blank") return false
     const doc = await docOf(p)
     return !doc || wrote.get(p) === doc || s.fills.some((f) => f.p === p && f.doc === doc)
   }
