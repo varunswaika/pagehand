@@ -19,9 +19,26 @@ export const activeUnits = (prefix: string) =>
     .filter(Boolean)
     .map((l) => l.split(".service")[0].slice(prefix.length + 1))
 
-/** The memory a unit holds now, in MB. */
-export const unitMB = (unit: string) =>
-  Math.round(Number(systemctl("show", unit, "-p", "MemoryCurrent", "--value")) / 1048576) || 0
+/**
+ * The memory a unit holds now, in MB: each process's proportional share (PSS) plus what it has in swap. The unit's own
+ * count also holds the page cache, which the kernel gives back when it needs to, so it says more than the browser costs.
+ */
+export function unitMB(unit: string): number {
+  let kb = 0
+  try {
+    const group = systemctl("show", unit, "-p", "ControlGroup", "--value")
+    for (const pid of fs.readFileSync(`/sys/fs/cgroup${group}/cgroup.procs`, "utf8").split("\n").filter(Boolean))
+      try {
+        for (const m of fs.readFileSync(`/proc/${pid}/smaps_rollup`, "utf8").matchAll(/^(?:Pss|SwapPss):\s+(\d+)/gm))
+          kb += Number(m[1])
+      } catch {} // gone since the list was read
+  } catch {}
+  return (
+    Math.round(kb / 1024) ||
+    Math.round(Number(systemctl("show", unit, "-p", "MemoryCurrent", "--value")) / 1048576) ||
+    0
+  )
+}
 
 /** Every process of a Chromium on this profile folder. */
 export function holders(dir: string): number[] {
