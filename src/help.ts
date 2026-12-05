@@ -12,7 +12,7 @@ Usage: pagehand [--profile <name>] [--session <name>] [--show] [--human] [--vaul
 Page:    open <url> | back | reload | snapshot [-i] [--diff] [-s <sel>] [--max <chars>]
          click <sel>|<x>,<y> | fill <sel> <text> | type <sel> <text> | select <sel> <option> | check|uncheck <sel>
          fill-form '<json>'|--stdin | press <key> | hover <sel> | focus <sel> | upload <sel> <file...>
-         scroll [up|down|left|right] [px] | scroll <sel> | wait <ms|sel> | eval <js|--stdin>
+         scroll [up|down|left|right] [px] | scroll <sel> | wait <ms|sel> | eval [--main] <js|--stdin>
          screenshot [sel] [path.png] [--full] [--annotate] | download <sel> [path]
 Read:    url | title | get text|value|markdown|links|table [sel] | get attr <sel> <name> | get count <sel>
          get list <rows> '{"name": ".", "link": "a@href"}' [--all] | network [words] | errors | dialog

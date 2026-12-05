@@ -63,8 +63,9 @@ export async function main(argv: string[]) {
   }
   if (!/^[\w.-]{1,64}$/.test(session)) fail("--session <name>: letters, digits, dots and dashes.")
   // A script for eval, or fill-form's JSON, can come on stdin, so it needs no quoting.
-  if ((cmd === "eval" || cmd === "fill-form") && args[1] === "--stdin")
-    args.splice(1, args.length, fs.readFileSync(0, "utf8"))
+  const at = cmd === "eval" && args[1] === "--main" ? 2 : 1
+  if ((cmd === "eval" || cmd === "fill-form") && args[at] === "--stdin")
+    args.splice(at, args.length, fs.readFileSync(0, "utf8"))
   const r = await send({ profile, session, show, human, vault, args })
   if (r.out) (r.code === 0 || r.code === 5 ? process.stdout : process.stderr).write(r.out + "\n")
   process.exit(r.code)
