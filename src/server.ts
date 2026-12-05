@@ -43,6 +43,8 @@ export interface Reply {
   out: string
   /** The server ends after this reply. */
   last?: boolean
+  /** The run log's class, where the words can't tell it. */
+  cls?: string
 }
 
 /** Exit codes: 0 done, 1 failed, 3 the profile or a seat stayed busy, 5 a site warned. */
@@ -264,6 +266,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   async function stop(how: string, leave = false): Promise<string> {
     if (ending) return ""
     ending = true
+    logRun("-", "stop", Date.now(), { code: 0, out: "", cls: "stop-" + how })
     for (const s of sessions.values()) await detach(s.webauthn)
     if (backend) {
       // A server whose socket is gone or another's holds no browser of its own: it leaves without touching one.
@@ -296,6 +299,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   async function restart() {
     if (ending) return
     ending = true
+    logRun("-", "restart", Date.now(), { code: 0, out: "", cls: "restart" })
     if (fresh) {
       const kept: Record<string, unknown> = {}
       for (const s of sessions.values())
@@ -319,6 +323,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     for (const s of [...sessions.values()])
       if ((fresh || (!solo && sessions.size > 1)) && quiet(s) > IDLE) {
         log(`${s.name}: idle, closed`)
+        logRun(s.name, "close", Date.now(), { code: 0, out: "", cls: "idle-close" })
         await end(s)
       }
     const after = addon.stopAfter ? addon.stopAfter(kit) * 60000 : IDLE
@@ -382,7 +387,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
 
   // The run log's line for a request, or the add-on's own.
   const logRun = (name: string, verb: string, began: number, r: Reply) =>
-    addon.runlog ? addon.runlog(kit, name, verb, began, r) : note(profile, name, verb, r.code, began, r.out)
+    addon.runlog ? addon.runlog(kit, name, verb, began, r) : note(profile, name, verb, r.code, began, r.out, r.cls)
 
   async function receive(req: Request, gone: () => boolean): Promise<Reply> {
     const { session: name, args } = req
@@ -402,7 +407,8 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     const refused = addon.admit?.(kit, req, holder)
     if (refused) return noted(refused)
     if (solo && holder && holder.name !== name) {
-      if (CLOSE.test(args[0])) return { code: 0, out: `✓ ${name} held nothing. ${holder.name} is driving ${profile}.` }
+      if (CLOSE.test(args[0]))
+        return noted({ code: 0, out: `✓ ${name} held nothing. ${holder.name} is driving ${profile}.` })
       const from = Date.now(),
         first = holder.name
       line.push(name)
@@ -452,10 +458,9 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       if (s && solo && line.length) await blank()
       if (s) await end(s)
       if (sessions.size)
-        return { code: 0, out: `✓ Closed ${name}. Still on ${profile}: ${[...sessions.keys()].join(", ")}` }
-      if (line.length) {
-        return { code: 0, out: `✓ Closed ${name}. Next on ${profile}: ${line[0]}` }
-      }
+        return noted({ code: 0, out: `✓ Closed ${name}. Still on ${profile}: ${[...sessions.keys()].join(", ")}` })
+      if (line.length) return noted({ code: 0, out: `✓ Closed ${name}. Next on ${profile}: ${line[0]}` })
+      noted({ code: 0, out: "" })
       const told = await stop("closed", true)
       return { code: 0, out: `✓ Closed ${name} and stopped the ${profile} browser` + told, last: true }
     }
