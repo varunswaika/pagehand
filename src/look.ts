@@ -288,25 +288,27 @@ export async function quiet(p: Page, since: number) {
 let fontless = 0
 /**
  * Takes a picture. Playwright's screenshot first waits for the page's web fonts, and a font that never finishes loading
- * holds it until it times out. So after 15 s of that it takes the picture without waiting for them, and says so.
+ * holds it until it times out. So when the fonts are not ready in 5 s, the picture is taken without waiting for them,
+ * and says so.
  */
-export async function shoot(take: (timeout: number) => Promise<unknown>): Promise<string> {
-  try {
-    await take(15000)
+export async function shoot(p: Page, take: () => Promise<unknown>): Promise<string> {
+  const ready = await Promise.race([
+    p.evaluate(() => document.fonts.ready.then(() => true)).catch(() => true),
+    pause(5000).then(() => false),
+  ])
+  if (ready) {
+    await take()
     return ""
-  } catch (e) {
-    const log = String((e as Error)?.message || e)
-    if (!/waiting for fonts to load/.test(log) || /fonts loaded/.test(log)) throw e
   }
   // Playwright reads this as it takes each screenshot, so it is set only while this one is taken.
   const KEY = "PW_TEST_SCREENSHOT_NO_FONTS_READY"
   if (!fontless++) process.env[KEY] = "1"
   try {
-    await take(20000)
+    await take()
   } finally {
     if (!--fontless) delete process.env[KEY]
   }
-  return " (the page's fonts had not loaded in 15 s, so it was taken without them)"
+  return " (the page's fonts had not loaded in 5 s, so it was taken without them)"
 }
 
 /** Why an action's wait ran out, from Playwright's call log: the last thing it said of the element, or that it found
