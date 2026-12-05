@@ -1261,13 +1261,13 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
 }
 
 /** Takes the start lock, or answers false when a live server holds it. */
-/** The exit code of a sign-in's answer, which says how it went rather than throwing: ✗ needs a person (or Varun) is 6,
+/** The exit code of a sign-in's answer, which says how it went rather than throwing: ✗ needs a person (by any name) is 6,
  * ✗ not found (or several items, unnamed) is 2, any other ✗ is 1. Other verbs' answers are page text, so they are left at 0. */
 export function answered(verb: string, out: string): number {
   if (!/^_?(signin|passkey|login)$/.test(verb)) return 0
   const first = out.split("\n").find((l) => l.trim()) || ""
   if (!first.startsWith("✗")) return 0
-  return /^✗ needs (a person|Varun)/.test(first) ? 6 : /^✗ (not found|\d+ vault items match)/.test(first) ? 2 : 1
+  return /^✗ needs (?!a look)/.test(first) ? 6 : /^✗ (not found|\d+ vault items match)/.test(first) ? 2 : 1
 }
 
 export function takeLock(file: string): boolean {
