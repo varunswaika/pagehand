@@ -11,7 +11,7 @@ import { annotate } from "./annotate.ts"
 import { loadConfig, lockOf, noteOf, profileDir, RUN, shared as sharedName, socketOf, type Config } from "./config.ts"
 import { choose, fillForm } from "./forms.ts"
 import { glide, keys, pause, press, reach, rnd, settle, wheel } from "./human.ts"
-import { find, label, receipt, secrets, snapshot } from "./look.ts"
+import { find, label, receipt, secrets, shoot, snapshot, stuckOn } from "./look.ts"
 import { mask } from "./mask.ts"
 import { treeMB } from "./memory.ts"
 import { detach, type WebAuthn } from "./passkey.ts"
@@ -232,15 +232,16 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   )
 
   function why(e: any): string {
-    const [first, ...more] = String(e?.message || e).split("\n")
+    const [first, ...more] = String(e?.message || e)
+      .replace(new RegExp(String.fromCharCode(27) + "\\[\\d+m", "g"), "")
+      .split("\n")
     const waiting = more.find((l) => l.includes("waiting for"))
     if (/crashed/i.test(first))
       return say("crashed", {}, "The tab crashed, most likely for want of memory. The next command opens a fresh one.")
     const out = (
       first +
-      (waiting
-        ? " It was " + waiting.replace(new RegExp(String.fromCharCode(27) + "\\[\\d+m", "g"), "").replace(/^[\s-]+/, "")
-        : "")
+      (waiting ? " It was " + waiting.replace(/^[\s-]+/, "") : "") +
+      (waiting && stuckOn(more) ? `, and ${stuckOn(more)}.` : "")
     ).replace(/^\w+\.\w+: /, "")
     return addon.scrub ? addon.scrub(out) : out
   }
@@ -1061,9 +1062,12 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
           words.find((x) => picture.test(x) && x !== sel) || path.join(os.tmpdir(), `pagehand-${Date.now()}.png`),
         )
         if (rest.some((x) => /^(--annotate|-a)$/.test(x))) return annotate(s, p, to)
-        if (sel) await (await find(s, p, sel)).screenshot({ path: to, ...t })
-        else await p.screenshot({ path: to, fullPage: rest.some((x) => /^(--full|-f)$/.test(x)) })
-        return `✓ Screenshot saved to ${to}`
+        const l = sel ? await find(s, p, sel) : null,
+          fullPage = rest.some((x) => /^(--full|-f)$/.test(x))
+        const note = await shoot((timeout) =>
+          l ? l.screenshot({ path: to, timeout }) : p.screenshot({ path: to, fullPage, timeout }),
+        )
+        return `✓ Screenshot saved to ${to}${note}`
       }
       case "download": {
         const l = await find(s, p, rest[0])
