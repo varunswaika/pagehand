@@ -40,7 +40,7 @@ export async function annotate(s: Session, p: Page, to: string): Promise<string>
     },
     [id, marks.map((i) => [i.ref, ...i.box!])] as [string, (string | number)[][]],
   )
-  const note = await shoot((timeout) => p.screenshot({ path: to, timeout })).finally(() =>
+  const note = await shoot(p, () => p.screenshot({ path: to })).finally(() =>
     p.evaluate((id) => document.getElementById(id)?.remove(), id).catch(() => {}),
   )
   for (const i of marks) s.known.add(i.ref)

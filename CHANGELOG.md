@@ -12,7 +12,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - A click whose page stays busy afterwards (an upload, a slow page) answers ✓ and says it went in, instead of a timeout.
 - A click or read that times out says why: nothing matches, or the element is disabled, hidden, moving or covered.
-- A screenshot no longer fails on a page whose web fonts never load. After 15 s it is taken without them, and says so.
+- A screenshot no longer fails on a page whose web fonts never load. After 5 s it is taken without them, and says so.
 
 ### Changed
 

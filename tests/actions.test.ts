@@ -163,7 +163,7 @@ test("a screenshot does not wait forever for a web font", async () => {
   const shot = path.join(h.dir, "font.png")
   assert.match(
     await out("screenshot", shot),
-    /✓ Screenshot saved to .*font\.png \(the page's fonts had not loaded in 15 s/,
+    /✓ Screenshot saved to .*font\.png \(the page's fonts had not loaded in 5 s/,
   )
   assert.ok(fs.statSync(shot).size > 0)
 })

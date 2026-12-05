@@ -235,7 +235,11 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     const [first, ...more] = String(e?.message || e)
       .replace(new RegExp(String.fromCharCode(27) + "\\[\\d+m", "g"), "")
       .split("\n")
-    const waiting = more.find((l) => l.includes("waiting for"))
+    // Fonts that did load are not what it was waiting for.
+    const waiting = more.find(
+      (l) =>
+        l.includes("waiting for") && !(l.includes("fonts to load") && more.some((m) => m.includes("fonts loaded"))),
+    )
     if (/crashed/i.test(first))
       return say("crashed", {}, "The tab crashed, most likely for want of memory. The next command opens a fresh one.")
     // A wait for an element says what kept it: nothing matched, or the element was disabled, hidden or covered.
@@ -1087,9 +1091,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         if (rest.some((x) => /^(--annotate|-a)$/.test(x))) return annotate(s, p, to)
         const l = sel ? await find(s, p, sel) : null,
           fullPage = rest.some((x) => /^(--full|-f)$/.test(x))
-        const note = await shoot((timeout) =>
-          l ? l.screenshot({ path: to, timeout }) : p.screenshot({ path: to, fullPage, timeout }),
-        )
+        const note = await shoot(p, () => (l ? l.screenshot({ path: to, ...t }) : p.screenshot({ path: to, fullPage })))
         return `✓ Screenshot saved to ${to}${note}`
       }
       case "download": {
