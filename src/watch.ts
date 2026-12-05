@@ -3,6 +3,7 @@
 import fs from "node:fs"
 import type { Page, Request } from "playwright"
 import { addon } from "./addon.ts"
+import { pause } from "./human.ts"
 import type { Session } from "./session.ts"
 
 /** Document and data requests in flight, with when each began, for the settle after an action. */
@@ -62,8 +63,12 @@ export function listen(p: Page, owner: () => Session | undefined): void {
   p.on("requestfinished", (r) => land(r))
   p.on("requestfailed", (r) => land(r, true))
   p.on("response", (r) => {
-    const e = byRequest.get(r.request())
+    const q = r.request(),
+      e = byRequest.get(q)
     if (e) e.status = r.status()
+    // A body the page never reads never finishes loading, so a fetch fired and forgotten would hold every settle to
+    // its cap. Half a second after its answer came, a request no longer counts as in flight.
+    setTimeout(() => flights.get(p)?.delete(q), 500).unref?.()
   })
   const error = (text: string) => {
     const s = owner()
@@ -127,9 +132,16 @@ export async function network(p: Page, rest: string[], file: (f: string) => stri
       i = rest.indexOf("--body")
     if (!e) throw new Error(`No request ${rest[0]} in this tab's last 300.`)
     if (i < 0 || !rest[i + 1]) return line(e) + `\n  (network ${e.id} --body <file> saves its body to a file)`
-    const res = await e.req.response().catch(() => null)
+    // A body the page never read is never all there, and waiting on it would hang: five seconds, then say so.
+    const late = (what: string) =>
+      pause(5000).then(() => {
+        throw new Error(
+          `${e.id} ${what} in 5 s${e.ms ? "" : ": the page never read its body, so the browser has none"}.`,
+        )
+      })
+    const res = await Promise.race([e.req.response().catch(() => null), late("had no answer")])
     if (!res) throw new Error(`${e.id} has no response.`)
-    const body = await res.body(),
+    const body = await Promise.race([res.body(), late("sent no body")]),
       to = file(rest[i + 1])
     fs.writeFileSync(to, body, { mode: 0o600 })
     fs.chmodSync(to, 0o600)

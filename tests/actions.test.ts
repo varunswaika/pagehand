@@ -87,6 +87,15 @@ test("a slow fetch is waited for; network and errors list what the page did", as
   assert.match(await out("network", id, "--body", file), /is not printed/)
   assert.equal(fs.readFileSync(file, "utf8"), '{"n":7}')
   assert.equal(fs.statSync(file).mode & 0o777, 0o600)
+  // A fetch whose body the page never reads never finishes loading: the click does not wait on it, nor does --body.
+  let began = Date.now()
+  assert.match(await out("click", "#ping"), /pinged/)
+  assert.ok(Date.now() - began < 2500, "a click waited on a body the page never read")
+  const ping = (await out("network", "POST")).match(/^r\d+/m)![0]
+  began = Date.now()
+  const body = await out("network", ping, "--body", file)
+  assert.ok(Date.now() - began < 9000, "--body hung on a body the page never read")
+  assert.match(body, /is not printed|never read its body/)
   await h.run("click", "#oops")
   assert.match(await out("errors"), /page broke/)
   assert.match(await out("click", "text=Other tab"), /→ new tab t\d/)
