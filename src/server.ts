@@ -129,7 +129,12 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   let backend: Backend | null = null
   const sessions = new Map<string, Session>()
   const line: string[] = []
-  const released = new Map<string, string>(Object.entries(readJSON(RELEASED)))
+  // Sessions whose turn ended because another waited, so each is told once. Kept a day; one-driver profiles only.
+  const released = new Map<string, { by: string; at: number }>(
+    Object.entries(readJSON(RELEASED) as Record<string, { by: string; at: number }>).filter(
+      ([, v]) => Date.now() - (v?.at || 0) < 86400000,
+    ),
+  )
   const keepReleased = () => fs.writeFileSync(RELEASED, JSON.stringify(Object.fromEntries(released)), { mode: 0o600 })
   const resume: Record<string, any> = readJSON(RESUME)
   fs.rmSync(RESUME, { force: true })
@@ -407,7 +412,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         const h = [...sessions.values()][0]
         if (h && !h.busy && line[0] === name && Date.now() - Math.max(h.last, h.until || 0) > ABANDON) {
           log(`${h.name}: no command for ${mins(h.last)} min while ${name} waited, so its turn ended`)
-          released.set(h.name, name)
+          released.set(h.name, { by: name, at: Date.now() })
           keepReleased()
           await end(h)
           await blank()
@@ -473,11 +478,11 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       }
     }
     let s = sessions.get(name)
-    if (!s && released.has(name)) {
+    if (!s && solo && released.has(name)) {
       queued += say(
         "released",
-        { profile, by: released.get(name) },
-        `(Your turn on ${profile} ended after ${config.abandonMinutes} idle minutes, because ${released.get(name)} was waiting. This is a fresh tab.)\n`,
+        { profile, by: released.get(name)!.by },
+        `(Your turn on ${profile} ended after ${config.abandonMinutes} idle minutes, because ${released.get(name)!.by} was waiting. This is a fresh tab.)\n`,
       )
       released.delete(name)
       keepReleased()
