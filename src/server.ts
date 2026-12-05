@@ -11,7 +11,21 @@ import { annotate } from "./annotate.ts"
 import { loadConfig, lockOf, noteOf, profileDir, RUN, shared as sharedName, socketOf, type Config } from "./config.ts"
 import { choose, fillForm } from "./forms.ts"
 import { glide, keys, pause, press, reach, rnd, settle, wheel, type Turn } from "./human.ts"
-import { docOf, find, label, receipt, secrets, shoot, snap, steady, snapshot, steps, stuckOn } from "./look.ts"
+import {
+  docOf,
+  find,
+  label,
+  quiet as settled,
+  receipt,
+  secrets,
+  shoot,
+  snap,
+  steady,
+  snapshot,
+  steps,
+  stuckOn,
+} from "./look.ts"
+import { isRef } from "./snapshot.ts"
 import { mask } from "./mask.ts"
 import { treeMB } from "./memory.ts"
 import { detach, type WebAuthn } from "./passkey.ts"
@@ -353,6 +367,24 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   // Parking: a session that has sat idle gives back its tabs' memory. Its cookies, storage, tabs and scroll are kept
   // in memory, and its next command reopens them as they were. A page that holds what a reopen would lose is left
   // open: a field typed into, a page a form posted, a dialog, a passkey, or a command still running.
+  // A person's next field or button commits the field they typed in: its change runs as they leave it. A page that
+  // redraws its form on change then redraws before the next thing is found, not under the click or fill. A click
+  // commits only for a button, link or box named by a ref: a pick from a field's own suggestions keeps its focus.
+  async function commit(s: Session, p: Page, sel: string, click = false) {
+    const role = isRef(sel) ? s.refInfo.get(sel.replace(/^@/, ""))?.role || "" : ""
+    if (click && !/^(button|link|checkbox|radio|switch|tab)$/.test(role)) return
+    const since = Date.now()
+    const left = await p
+      .evaluate(() => {
+        const a = document.activeElement as HTMLElement | null
+        if (!a || !(/^(INPUT|TEXTAREA)$/.test(a.tagName) || a.isContentEditable)) return false
+        a.blur()
+        return true
+      })
+      .catch(() => false)
+    if (left) await settled(p, since)
+  }
+
   const posted = new WeakSet<Page>()
   function parkOnQueue(s: Session): Promise<boolean> {
     const done = s.queue.then(() => park(s)).catch(() => false)
@@ -1167,6 +1199,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
             await p.mouse.click(x, y, { delay: rnd(40, 120) })
           })
         }
+        await commit(s, p, rest[0], true)
         const l = await find(s, p, rest[0])
         return receipt(s, p, `clicked ${label(s, rest[0])}`, () => (s.human ? press(s, l, t) : l.click(t)), {
           clicks: true,
@@ -1178,6 +1211,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       }
       case "fill":
       case "type": {
+        await commit(s, p, rest[0])
         const l = await find(s, p, rest[0]),
           fill = cmd === "fill"
         return receipt(
@@ -1194,6 +1228,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         )
       }
       case "select": {
+        await commit(s, p, rest[0])
         const l = await find(s, p, rest[0])
         if (!text) throw new Error("select <sel> <option>: the option by its words or value.")
         let got = ""
@@ -1209,6 +1244,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       }
       case "check":
       case "uncheck": {
+        await commit(s, p, rest[0], true)
         const l = await find(s, p, rest[0]),
           on = cmd === "check"
         return receipt(
@@ -1227,9 +1263,22 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       case "upload": {
         const l = await find(s, p, rest[0])
         const n = rest.length - 1
-        return receipt(s, p, `gave ${label(s, rest[0])} ${n} file${n === 1 ? "" : "s"}`, () =>
+        const said = await receipt(s, p, `gave ${label(s, rest[0])} ${n} file${n === 1 ? "" : "s"}`, () =>
           l.setInputFiles(rest.slice(1).map(file), t),
         )
+        // A file input's choice is not in the page's text, so the answer reads it back from the input.
+        const names = await l
+          .evaluate((e: any) => {
+            const i = e.files ? e : e.control || e.querySelector?.("input[type=file]")
+            return i?.files ? [...i.files].map((f: any) => f.name as string) : null
+          })
+          .catch(() => null)
+        if (!names) return said
+        const [head, ...more] = said.split("\n"),
+          holds = names.length ? `: it holds ${names.join(", ")}` : ": it holds no file",
+          at = head.indexOf(" → ")
+        const line = at < 0 ? head + holds : head.slice(0, at) + holds + head.slice(at).replace(/^ → no change$/, "")
+        return [line, ...more].join("\n")
       }
       case "press":
       case "key":
@@ -1353,9 +1402,18 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
                 height = h || (width < 700 ? 844 : 900),
                 at = to.replace(/(\.\w+)$/, `-${size}$1`)
               await p.setViewportSize({ width, height })
+              // A browser that shows scrollbars lays a page out narrower than its window. The window grows by the
+              // bar, so the page is laid out at the width named, as on a phone, and the picture is that wide.
+              const bar = await p.evaluate(() => innerWidth - document.documentElement.clientWidth).catch(() => 0)
+              if (bar > 0) await p.setViewportSize({ width: width + bar, height })
               const moving = await steady(p, full ? 8000 : 5000)
               const note = await shoot(p, () =>
-                p.screenshot({ path: at, fullPage: full, timeout: full ? 90000 : 30000 }),
+                p.screenshot({
+                  path: at,
+                  fullPage: full,
+                  timeout: full ? 90000 : 30000,
+                  ...(bar > 0 && !full ? { clip: { x: 0, y: 0, width, height } } : {}),
+                }),
               )
               lines.push(
                 `✓ ${width}x${height}: ${at}${note}${moving ? ` (not still after ${full ? 8 : 5} s, as ${moving})` : ""}`,

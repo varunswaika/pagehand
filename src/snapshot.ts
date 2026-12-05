@@ -72,6 +72,39 @@ export const lineOf = (i: Item) => i.body.replace(/ \[active\]/g, "")
 export const show = (i: Item, interactive: boolean) =>
   interactive ? "- " + i.body.replace(/\]: .*$/, "]") : i.pad + "- " + i.body
 
+/** An item's own words: its name, else the text it carries. */
+const words = (i: Item) =>
+  i.name || (i.body.match(/^text: (.*)$/) || i.body.match(/\]: (.*)$/) || i.body.match(/^[a-z]+: (.*)$/) || [])[1] || ""
+
+/**
+ * For -i, which lists only what can be acted on: a thing whose role and name repeat ("Delete" on each row) gets the
+ * words of the row, item or group it sits in, so the right one can be picked: (in "Old invoice").
+ */
+export function where(items: Item[]): Map<Item, string> {
+  const key = (i: Item) => i.role + "\n" + i.name,
+    n = new Map<string, number>(),
+    out = new Map<Item, string>()
+  for (const i of items) if (i.act) n.set(key(i), (n.get(key(i)) || 0) + 1)
+  items.forEach((it, k) => {
+    if (!it.act || (n.get(key(it)) || 0) < 2) return
+    let depth = it.pad.length
+    for (let j = k - 1; j >= 0 && depth > 0; j--) {
+      const a = items[j]
+      if (a.pad.length >= depth) continue
+      depth = a.pad.length
+      // The ancestor's name, else the first words inside it that are not the thing's own.
+      let w = words(a)
+      for (let d = j + 1; !w && d < items.length && items[d].pad.length > a.pad.length; d++)
+        if (items[d] !== it && key(items[d]) !== key(it)) w = words(items[d])
+      if (w && w !== it.name) {
+        out.set(it, w.length > 50 ? w.slice(0, 50) + "…" : w)
+        return
+      }
+    }
+  })
+  return out
+}
+
 /** Lines in b and not in a (added), and in a and not in b (gone), counting repeats. */
 export function diffLines(a: string[], b: string[]): { added: string[]; gone: string[] } {
   const less = (x: string[], y: string[]) => {

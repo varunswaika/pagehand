@@ -14,7 +14,10 @@ Page:    open <url> | back | reload | snapshot [-i] [--diff] [-s <sel>] [--max <
          fill-form '<json>'|--stdin | press <key> | hover <sel> | focus <sel> | upload <sel> <file...>
          scroll [up|down|left|right] [px] | scroll <sel> | wait <ms|sel> | eval [--main] <js|--stdin>
          screenshot [sel] [path.png] [--full] [--annotate] [--widths 1440,390]   waits for the page to be still, then
-           says its title, HTTP status and h1, with ⚠ when it looks like an error page. --widths: path-1440.png and so on.
+           says its title, HTTP status and h1, with ⚠ when it looks like an error page. --widths: path-1440.png and so on,
+           each laid out at that width.
+         snapshot -i: a button or link whose name repeats says the row it is in, (in "Old invoice"). fill, type, select,
+           and a click on a button, first leave the field typed in, as a person does, so its change runs first.
          download <sel> [path]
 Read:    url | title | get text|value|markdown|links|table [sel] | get attr <sel> <name> | get count <sel>
          get list <rows> '{"name": ".", "link": "a@href"}' [--all] | network [words] | errors | dialog
