@@ -169,6 +169,30 @@ async function key() {
         case "/oops":
           // An app's error state on a 200, as a single-page app shows one.
           return send(200, page("Something went wrong", ""))
+        case "/redraw":
+          // A form that keeps its values in script and draws itself again on each field's change, as some apps do.
+          return send(
+            200,
+            page(
+              "Redraw",
+              `<div id=form></div><p id=out></p><script>const s = { name: 'Sam', city: 'Perth' };
+              function draw() { form.innerHTML = '<label>Name <input id=n></label><label>City <input id=c></label><button id=save>Save</button>';
+                n.value = s.name; c.value = s.city; n.onchange = (e) => { s.name = e.target.value; draw() }; c.onchange = (e) => { s.city = e.target.value; draw() };
+                save.onclick = () => { out.textContent = s.name + ' / ' + s.city } }
+              draw()</script>`,
+            ),
+          )
+        case "/rows":
+          // Rows whose buttons share a name, a file input, and a page too long to fit, so a browser that shows
+          // scrollbars shows one.
+          return send(
+            200,
+            page(
+              "Rows",
+              `<ul>${["Draft letter", "Old invoice"].map((t) => `<li>${t} <button>Delete</button></li>`).join("")}</ul>
+              <label>Receipt <input type=file id=file></label><div style="height:3000px"></div>`,
+            ),
+          )
         case "/lazy":
           // A chart that draws a bar every 200 ms for 2 s after load, as a lazy chart does.
           return send(

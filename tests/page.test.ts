@@ -1,6 +1,8 @@
 // Page commands on the fake site: snapshot, click and fill by @ref, masking, and warnings that stop a session.
 import assert from "node:assert/strict"
 import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import { after, before, test } from "node:test"
 import { home, type Home } from "./helpers.ts"
 import { site, type Site } from "./site.ts"
@@ -151,6 +153,35 @@ test("a screenshot waits for the page to be still; --widths takes one at each wi
   assert.equal((await h.run(...S, "eval", "innerWidth")).out.trim(), "1000", "the view was not put back")
   const bad = await h.run(...S, "screenshot", "w.png", "--widths", "wide")
   assert.equal(bad.code, 1)
+  await h.run(...S, "close")
+})
+
+test("on a form that redraws on change, a field is committed before the next field or button", async () => {
+  const S = ["--session", "redraw"]
+  await h.run(...S, "open", s.url + "/redraw")
+  const i = (await h.run(...S, "snapshot", "-i")).out
+  const ref = (name: string) => "@" + (i.match(new RegExp(`${name}[^\\n]*\\[ref=(e\\d+)\\]`)) || [])[1]
+  const [n, c, save] = [ref('textbox "Name"'), ref('textbox "City"'), ref('button "Save"')]
+  assert.equal((await h.run(...S, "fill", n, "Sam Lee")).code, 0)
+  const city = await h.run(...S, "fill", c, "Fremantle")
+  assert.equal(city.code, 0, city.all)
+  assert.equal((await h.run(...S, "click", save)).code, 0)
+  assert.equal((await h.run(...S, "get", "text", "#out")).out.trim(), "Sam Lee / Fremantle")
+  await h.run(...S, "close")
+})
+
+test("snapshot -i says which row a repeated button is in; upload reads back the file it gave", async () => {
+  const S = ["--session", "rows"]
+  await h.run(...S, "open", s.url + "/rows")
+  const i = (await h.run(...S, "snapshot", "-i")).out
+  assert.match(i, /button "Delete" \[ref=e\d+\] \(in "Old invoice"\)/, i)
+  const f = path.join(os.tmpdir(), `pagehand-receipt-${process.pid}.txt`)
+  fs.writeFileSync(f, "receipt")
+  const up = await h.run(...S, "upload", "#file", f)
+  fs.unlinkSync(f)
+  assert.equal(up.code, 0, up.all)
+  assert.match(up.out, new RegExp(`: it holds ${path.basename(f)}`), up.out)
+  assert.doesNotMatch(up.out, /no change/)
   await h.run(...S, "close")
 })
 

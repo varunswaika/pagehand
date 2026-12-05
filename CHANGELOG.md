@@ -13,6 +13,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- `snapshot -i` gives a button or link whose name repeats the words of the row it is in: `button "Delete" [ref=e4] (in "Old invoice")`.
+- `upload` says the files the input now holds, not "no change".
+- `screenshot --widths` lays the page out at each width named, even where the browser shows scrollbars, so a 390 picture is 390 wide.
+- `fill`, `type`, `select`, and a click on a button or link, first leave the field last typed in, so a form that redraws itself on change redraws before the next field is found.
+
 - Several sessions drive a profile at once, each in its own window, so one session's tabs never hide another's. A tab a session's page opens is its own. A sign-in waits only while another session signs in to the same site. `oneDriver: true` (or an add-on's `oneDriver` hook) keeps one driver with a waiting line.
 - A sign-in that did not happen no longer exits 0: needs a person is 6, not found (or several items, unnamed) is 2, any other failure 1. Exit codes 5 and up print to stdout, as answers to act on.
 

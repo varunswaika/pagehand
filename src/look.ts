@@ -5,7 +5,7 @@ import type { Frame, Locator, Page } from "playwright"
 import { pause } from "./human.ts"
 import { mask, SECRET_FIELDS } from "./mask.ts"
 import type { Session, Shown } from "./session.ts"
-import { ACTS, diffLines, isRef, lineOf, parse, prefixOf, refsIn, said, show, type Item } from "./snapshot.ts"
+import { ACTS, diffLines, isRef, lineOf, parse, prefixOf, refsIn, said, show, where, type Item } from "./snapshot.ts"
 import { flights } from "./watch.ts"
 
 /**
@@ -93,8 +93,9 @@ export async function snapshot(s: Session, p: Page, rest: string[]): Promise<str
     sel = at("-s") || at("--selector"),
     max = Number(at("--max")) || 0
   const r = await snap(s, p, { scope: sel ? await find(s, p, sel) : null })
+  const near = interactive ? where(r.all) : new Map<Item, string>()
   const mark = (i: Item) => {
-    const line = show(i, interactive)
+    const line = show(i, interactive) + (near.has(i) ? ` (in ${JSON.stringify(near.get(i))})` : "")
     return s.seen && s.known.size && i.act && !s.known.has(i.ref)
       ? line.replace(`[ref=${i.ref}]`, `[ref=${i.ref}]*`)
       : line
