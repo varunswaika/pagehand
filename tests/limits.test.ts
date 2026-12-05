@@ -138,6 +138,9 @@ test("an idle browser stops, and its profile keeps its cookies", async () => {
     // The next start must not stop by itself between open and eval, however slow the machine.
     const file = path.join(h.dir, "config.json")
     fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), idleMinutes: 10 }))
+    // The session's next command finds its tab where it was.
+    const back = await h.run(...P, "get", "url")
+    assert.match(back.out, /stopped while idle[^]*\/cookie\s*$/, back.all)
     assert.equal((await h.run(...P, "open", s.url + "/form")).code, 0)
     assert.match((await h.run(...P, "eval", "document.cookie")).out, /kept=yes/)
   } finally {
@@ -298,6 +301,71 @@ test("the run log keeps close, the server's own stops and closes, and classes th
     const st = (await h.run("stats")).out
     assert.match(st, /Events: .*stop-closed 1/)
     assert.match(st, /Classes: .*not-found 1/)
+  } finally {
+    await h.end()
+  }
+})
+
+test("an idle fresh session is parked, and its next command finds it as it was", async () => {
+  const h = home({}, { PAGEHAND_PARK_MS: "1500", PAGEHAND_SWEEP_MS: "300" })
+  const parked = async (name: string) => {
+    for (const end = Date.now() + 15000; Date.now() < end; await sleep(300))
+      if (new RegExp(`${name} \\(parked`).test((await h.run("status")).out)) return true
+    return false
+  }
+  try {
+    const S = ["--session", "p"]
+    assert.equal((await h.run(...S, "open", s.url + "/form")).code, 0)
+    await h.run(...S, "eval", "localStorage.x = 1; sessionStorage.y = 2; document.cookie = 'c=3'; scrollTo(0, 0)")
+    const refs = (await h.run(...S, "snapshot", "-i")).out
+    const greet = refs.match(/button "Greet" \[ref=(e\d+)\]/)![1]
+    assert.ok(await parked("p"), "parked")
+    // Cookies, both storages and the refs come back, and nothing is said.
+    const back = await h.run(...S, "eval", "[localStorage.x, sessionStorage.y, document.cookie].join()")
+    assert.equal(back.out.trim(), '"1,2,c=3"', back.all)
+    assert.doesNotMatch(back.all, /idle|reads differently/)
+    assert.doesNotMatch((await h.run("status")).out, /p \(parked/)
+    assert.ok(await parked("p"), "parked again")
+    const click = await h.run(...S, "click", "@" + greet)
+    assert.equal(click.code, 0, click.all)
+    assert.doesNotMatch(click.all, /reads differently/)
+    // A field typed into keeps the tab open.
+    await h.run(...S, "fill", "#name", "Ann")
+    await sleep(3500)
+    assert.doesNotMatch((await h.run("status")).out, /p \(parked/)
+    // A page that reopens with its buttons the other way round: the old ref never clicks the other button.
+    await h.run(...S, "open", s.url + "/swap")
+    await h.run(...S, "eval", "scrollTo(0, 1200)")
+    const alpha = (await h.run(...S, "snapshot", "-i")).out.match(/button "Alpha" \[ref=(e\d+)\]/)![1]
+    assert.ok(await parked("p"), "parked on swap")
+    const wrong = await h.run(...S, "click", "@" + alpha)
+    assert.match(wrong.all, /reads differently/, wrong.all)
+    const n = await h.run(
+      ...S,
+      "eval",
+      "[...document.querySelectorAll('button')].map(b => b.textContent + b.dataset.n).join() + ' ' + scrollY",
+    )
+    assert.doesNotMatch(n.out, /Beta1/, n.all)
+    assert.match(n.out, / 1200/, n.all)
+    // close drops a parked session without reopening it.
+    assert.ok(await parked("p"), "parked before close")
+    assert.match((await h.run(...S, "close")).out, /Closed p/)
+  } finally {
+    await h.end()
+  }
+})
+
+test("a full fresh browser parks its longest-idle session to seat a new one", async () => {
+  const h = home({ sessions: 2 }, { PAGEHAND_PARK_MS: "600000" })
+  try {
+    await h.run("--session", "a", "open", s.url + "/form")
+    await h.run("--session", "b", "open", s.url + "/actions")
+    await sleep(11000)
+    const c = await h.run("--session", "c", "open", s.url + "/form")
+    assert.equal(c.code, 0, c.all)
+    assert.match((await h.run("status")).out, /a \(parked/)
+    const a = await h.run("--session", "a", "get", "url")
+    assert.match(a.out, /\/form\s*$/, a.all)
   } finally {
     await h.end()
   }

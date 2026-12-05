@@ -11,7 +11,7 @@ import { annotate } from "./annotate.ts"
 import { loadConfig, lockOf, noteOf, profileDir, RUN, shared as sharedName, socketOf, type Config } from "./config.ts"
 import { choose, fillForm } from "./forms.ts"
 import { glide, keys, pause, press, reach, rnd, settle, wheel, type Turn } from "./human.ts"
-import { find, label, receipt, secrets, shoot, snapshot, steps, stuckOn } from "./look.ts"
+import { docOf, find, label, receipt, secrets, shoot, snap, snapshot, steps, stuckOn } from "./look.ts"
 import { mask } from "./mask.ts"
 import { treeMB } from "./memory.ts"
 import { detach, type WebAuthn } from "./passkey.ts"
@@ -55,6 +55,8 @@ const READS = /^(get|snapshot|screenshot|tab|status|close|url|title|network|erro
 const KEEPS =
   /^(snapshot|get|url|title|screenshot|network|errors|dialog|click|hover|fill|type|select|upload|press|key|check|uncheck|status)$/
 const CLOSE = /^(close|done|stop)$/
+// Verbs that write into a page: a page one wrote into is not parked while it shows that document, as a reopen loses it.
+const WRITES = /^(fill|type|select|check|uncheck|fill-form|upload|press|key|signin|passkey|captcha|dialog)$/
 
 const ms = (name: string, fallback: number) => Number(process.env[name]) || fallback
 
@@ -81,6 +83,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   const sock = socketOf(tag),
     lock = lockOf(tag)
   const IDLE = config.idleMinutes * 60000,
+    PARK = fresh ? ms("PAGEHAND_PARK_MS", config.parkMinutes * 60000) : 0,
     WAIT = config.waitSeconds * 1000,
     ABANDON = config.abandonMinutes * 60000
   const log = (line: string) => console.error(new Date().toTimeString().slice(0, 8), line)
@@ -138,7 +141,9 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     ),
   )
   const keepReleased = () => fs.writeFileSync(RELEASED, JSON.stringify(Object.fromEntries(released)), { mode: 0o600 })
-  const resume: Record<string, any> = readJSON(RESUME)
+  const resume: Record<string, any> = Object.fromEntries(
+    Object.entries(readJSON(RESUME)).filter(([, v]: [string, any]) => !v?.at || Date.now() - v.at < 86400000),
+  )
   fs.rmSync(RESUME, { force: true })
   let last = Date.now(),
     ending = false
@@ -300,17 +305,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     if (ending) return
     ending = true
     logRun("-", "restart", Date.now(), { code: 0, out: "", cls: "restart" })
-    if (fresh) {
-      const kept: Record<string, unknown> = {}
-      for (const s of sessions.values())
-        kept[s.name] = {
-          url: s.current && !s.current.isClosed() ? s.current.url() : "",
-          view: s.view,
-          media: s.media,
-          inits: s.inits,
-        }
-      fs.writeFileSync(RESUME, JSON.stringify(kept), { mode: 0o600 })
-    }
+    if (fresh) keepResume("restart")
     if (backend?.restart) await backend.restart()
     else await Promise.race([(shared || browser)?.close().catch(() => {}), pause(10000)])
     log("restart: no blank tab answered in 5 seconds")
@@ -318,18 +313,158 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   }
 
   // A fresh session idle for the idle time loses its tabs. A browser no one has used for that long stops.
+  // A fresh session idle for the park time is parked; one parked a day goes. On a profile others drive, a session
+  // idle for the idle time loses its tabs. A browser no one has used for its idle time stops, and keeps where each
+  // session was for its next command.
   async function sweep() {
-    const quiet = (s: Session) => Date.now() - Math.max(s.last, s.until || 0)
     for (const s of [...sessions.values()])
-      if ((fresh || (!solo && sessions.size > 1)) && quiet(s) > IDLE) {
+      if (PARK && !s.parked && quiet(s) > PARK) await parkOnQueue(s)
+      else if (s.parked ? quiet(s) > 86400000 : (fresh || (!solo && sessions.size > 1)) && quiet(s) > IDLE) {
         log(`${s.name}: idle, closed`)
         logRun(s.name, "close", Date.now(), { code: 0, out: "", cls: "idle-close" })
         await end(s)
       }
     const after = addon.stopAfter ? addon.stopAfter(kit) * 60000 : IDLE
     if (Date.now() - Math.max(last, ...[...sessions.values()].map((s) => s.until || 0)) > after) {
+      keepResume("idle")
       await stop("idle")
       quit()
+    }
+  }
+  const quiet = (s: Session) => Date.now() - Math.max(s.last, s.until || 0)
+  const active = () => [...sessions.values()].filter((s) => !s.parked).length
+
+  // Each session's address and view, for its next command once the browser has started again. Cookies are not kept
+  // in the file: a profile has its own on disk, and a fresh session's go with the browser.
+  function keepResume(why: string) {
+    const kept: Record<string, unknown> = {}
+    for (const s of sessions.values()) {
+      const t = s.parked?.tabs.find((x) => x.id === s.parked!.current)
+      const url = s.parked ? t?.url || "" : s.current && !s.current.isClosed() ? s.current.url() : ""
+      if (!fresh && !url) continue
+      kept[s.name] = { url, view: s.view, media: s.media, inits: s.inits, why, at: Date.now() }
+    }
+    if (Object.keys(kept).length) fs.writeFileSync(RESUME, JSON.stringify(kept), { mode: 0o600 })
+  }
+
+  // Parking: a session that has sat idle gives back its tabs' memory. Its cookies, storage, tabs and scroll are kept
+  // in memory, and its next command reopens them as they were. A page that holds what a reopen would lose is left
+  // open: a field typed into, a page a form posted, a dialog, a passkey, or a command still running.
+  const posted = new WeakSet<Page>()
+  function parkOnQueue(s: Session): Promise<boolean> {
+    const done = s.queue.then(() => park(s)).catch(() => false)
+    s.queue = done
+    return done
+  }
+  async function park(s: Session): Promise<boolean> {
+    if (!fresh || s.parked || ending || s.busy || s.inflight || s.until > Date.now() || s.webauthn || s.arm || s.halted)
+      return false
+    const pages = own(s)
+    for (const p of pages) if (posted.has(p) || (await unsaved(s, p))) return false
+    const tabs: NonNullable<Session["parked"]>["tabs"] = []
+    for (const p of pages) {
+      const at = await Promise.race([
+        p.evaluate(() => [scrollY, JSON.stringify(Object.entries(sessionStorage))] as const).catch(() => null),
+        pause(3000).then(() => null),
+      ])
+      if (!at) return false
+      tabs.push({ id: tabId(s, p), url: p.url(), y: at[0], store: at[1] === "[]" ? "" : at[1] })
+    }
+    const state = await Promise.race([
+      s.context.storageState({ indexedDB: true } as any).catch(() => null),
+      pause(10000).then(() => null),
+    ])
+    if (!state || s.busy || quiet(s) < 1000) return false
+    s.parked = {
+      tabs,
+      current: s.current && !s.current.isClosed() ? tabId(s, s.current) : undefined,
+      state,
+      refs: s.refInfo,
+      refTab: s.refPage && !s.refPage.isClosed() ? s.ids.get(s.refPage) : undefined,
+      known: s.known,
+      seen: s.seen,
+      after: s.after,
+      nextId: s.nextId,
+      at: Date.now(),
+    }
+    await shut(s, pages)
+    s.current = null
+    log(`${s.name}: idle, parked`)
+    logRun(s.name, "park", Date.now(), { code: 0, out: "", cls: "park" })
+    return true
+  }
+  // Whether this session wrote into the document a tab still shows. A page's own script setting a field doesn't count,
+  // as a reopen sets it again. A tab that will not answer counts as written into.
+  const wrote = new WeakMap<Page, string>()
+  async function unsaved(s: Session, p: Page): Promise<boolean> {
+    const doc = await docOf(p)
+    return !doc || wrote.get(p) === doc || s.fills.some((f) => f.p === p && f.doc === doc)
+  }
+  // Reopens a parked session's tabs in a new context with its cookies and storage, each at its address and scroll.
+  // Its refs stay good only where the reopened page gives each the same role and name; the rest go, and if the page
+  // reads differently the answer says so. open goes to its new address rather than reopening the old one first.
+  async function unpark(s: Session, verb: string) {
+    const k = s.parked!
+    s.parked = undefined
+    await context(s, k.state)
+    const away = /^(open|goto|navigate|close)$/.test(verb)
+    let cur: Page | null = null
+    const lost: string[] = []
+    for (const t of k.tabs) {
+      const p = await s.context.newPage()
+      tabId(s, p)
+      s.ids.set(p, t.id)
+      const now = t.id === k.current
+      if (now) cur = p
+      if (t.url === "about:blank" || (now && away)) continue
+      try {
+        if (t.store) await refill(p, t.url, t.store)
+        await go(s, p, t.url)
+        if (t.y) await p.evaluate((y) => scrollTo(0, y), t.y).catch(() => {})
+      } catch {
+        lost.push(t.url)
+      }
+    }
+    s.nextId = k.nextId
+    s.current = cur
+    s.seen = k.seen
+    log(`${s.name}: unparked after ${mins(k.at)} min`)
+    if (lost.length)
+      s.said += say(
+        "unpark-lost",
+        { urls: lost.join(", ") },
+        `(This session sat idle, so its tabs were closed to save memory. ${lost.join(", ")} did not load again. Take a snapshot.)\n`,
+      )
+    if (!cur || away || k.refTab !== k.current || !k.refs.size || cur.url() === "about:blank") return
+    const look = await snap(s, cur).catch(() => null)
+    if (!look) return
+    for (const [r, i] of [...s.refInfo]) {
+      const o = k.refs.get(r)
+      if (!o || o.role !== i.role || o.name !== i.name) s.refInfo.delete(r)
+    }
+    s.known = k.known
+    s.after = look.lines
+    if (k.after && k.after.join("\n") !== look.lines.join("\n"))
+      s.said += say(
+        "unpark-changed",
+        { url: cur.url() },
+        `(This session sat idle, so its tab was closed to save memory, and it has reopened at ${cur.url()}. The page reads differently now: take a snapshot before using old refs.)\n`,
+      )
+  }
+  // sessionStorage lives with a tab, so a reopened tab gets it back before the page loads: the address is first
+  // answered with an empty page here, the storage set, and then the page loaded for real.
+  async function refill(p: Page, url: string, store: string) {
+    const only = (u: URL) => u.href === url
+    await p.route(only, (r) => r.fulfill({ status: 200, contentType: "text/html", body: "" }), { times: 1 })
+    try {
+      await p.goto(url, { timeout: 5000 })
+      await p.evaluate((e) => {
+        for (const [key, v] of JSON.parse(e)) sessionStorage.setItem(key, v)
+      }, store)
+    } catch {
+      /* the page loads without it */
+    } finally {
+      await p.unroute(only).catch(() => {})
     }
   }
 
@@ -351,7 +486,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     sessions.delete(s.name)
     await detach(s.webauthn)
     s.webauthn = null
-    if (!s.context || solo) return
+    if (!s.context || solo || s.parked) return
     // On a profile others drive, the session's tabs close, but never the browser's last one.
     const mine = fresh ? s.context.pages() : s.context.pages().filter((p) => owner.get(p) === s)
     if (!fresh && mine.length === s.context.pages().length) {
@@ -361,6 +496,9 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       await keep?.goto("about:blank", { timeout: 5000 }).catch(() => {})
       return
     }
+    await shut(s, mine)
+  }
+  async function shut(s: Session, mine: Page[]) {
     const cdp = await (browser || shared?.browser())?.newBrowserCDPSession().catch(() => null)
     for (const p of mine) {
       const id = targets.get(p)
@@ -392,7 +530,10 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   async function receive(req: Request, gone: () => boolean): Promise<Reply> {
     const { session: name, args } = req
     if (args[0] === "status") {
-      const who = [...sessions.values()].map((s) => `${s.name} (idle ${mins(s.last)} min)`).join(", ") || "no one"
+      const who =
+        [...sessions.values()]
+          .map((s) => `${s.name} (${s.parked ? "parked, " : ""}idle ${mins(s.last)} min)`)
+          .join(", ") || "no one"
       if (addon.status) return { code: 0, out: addon.status(kit, who) }
       const waiting = line.length ? `, waiting: ${line.join(", ")}` : ""
       return { code: 0, out: `${profile}: ${memory()} MB, ${solo ? "driven by" : "sessions"} ${who}${waiting}` }
@@ -464,14 +605,24 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       const told = await stop("closed", true)
       return { code: 0, out: `✓ Closed ${name} and stopped the ${profile} browser` + told, last: true }
     }
-    // The fresh browser holds a set number of sessions. Past that a new one waits for a seat.
-    if (fresh && !sessions.has(name) && sessions.size >= config.sessions) {
+    // The fresh browser holds a set number of sessions open. Past that the one idle longest is parked to make room,
+    // and only when none can be does a new one wait for a seat.
+    const opening = !sessions.has(name) || !!sessions.get(name)!.parked
+    if (fresh && opening && active() >= config.sessions) {
+      const idle = [...sessions.values()].filter((o) => !o.parked && !o.busy && quiet(o) > 10000)
+      for (const o of idle.sort((a, b) => a.last - b.last))
+        if (active() < config.sessions || (await parkOnQueue(o))) break
+    }
+    if (fresh && opening && active() >= config.sessions) {
       log(`${name}: waiting for a seat`)
       const from = Date.now()
-      while (Date.now() - from < WAIT && sessions.size >= config.sessions && !gone()) await pause(250)
+      while (Date.now() - from < WAIT && active() >= config.sessions && !gone()) await pause(250)
       if (gone()) return { code: BUSY, out: "" }
-      if (sessions.size >= config.sessions) {
-        const who = [...sessions.values()].map((o) => `${o.name} (idle ${mins(o.last)} min)`).join(", ")
+      if (active() >= config.sessions) {
+        const who = [...sessions.values()]
+          .filter((o) => !o.parked)
+          .map((o) => `${o.name} (idle ${mins(o.last)} min)`)
+          .join(", ")
         return noted({
           code: BUSY,
           out: say(
@@ -533,14 +684,22 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       s.queue = context(s)
       if (back?.url && back.url !== "about:blank")
         s.queue = s.queue.then(async () => {
-          made.current = await made.context.newPage()
+          // A profile may have reopened its own tabs at its start: one at the address is taken rather than doubled.
+          made.current = own(made).find((p) => p.url() === back.url) || (await made.context.newPage())
           tabId(made, made.current)
-          await go(made, made.current, back.url).catch(() => {})
-          made.said = say(
-            "resumed",
-            { url: back.url },
-            `(The browser stopped answering and started again. This is a fresh tab at ${back.url}.)\n`,
-          )
+          if (made.current.url() !== back.url) await go(made, made.current, back.url).catch(() => {})
+          made.said =
+            back.why === "idle"
+              ? say(
+                  "resumed-idle",
+                  { url: back.url },
+                  `(The browser stopped while idle and started again. This is a fresh tab at ${back.url}${fresh ? ", without the session's cookies" : ""}.)\n`,
+                )
+              : say(
+                  "resumed",
+                  { url: back.url },
+                  `(The browser stopped answering and started again. This is a fresh tab at ${back.url}.)\n`,
+                )
         })
     }
     const ses = s
@@ -556,7 +715,10 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         ? say("window", { profile }, `\n  (${profile} is open without a window. Run close, then --show.)`)
         : ""
     const job = ses.queue.then(
-      () => run(ses, req),
+      async () => {
+        if (ses.parked) await unpark(ses, args[0])
+        return run(ses, req)
+      },
       (e) => ({ code: 1, out: "✗ " + why(e) }),
     )
     ses.queue = job.catch(() => {})
@@ -662,6 +824,15 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       if (o && !fresh && !holds(q)) tabId(o, q)
     })
     listen(p, () => owner.get(p))
+    p.on("request", (r) => {
+      try {
+        if (r.isNavigationRequest() && r.frame() === p.mainFrame())
+          if (r.method() === "GET") posted.delete(p)
+          else posted.add(p)
+      } catch {
+        /* a frame that went */
+      }
+    })
     p.on("response", (r) => {
       try {
         if (r.frame() === p.mainFrame() && r.request().isNavigationRequest())
@@ -893,6 +1064,8 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       // An answer readied by dialog is for the next command alone.
       if (a[0] !== "dialog") s.arm = null
       if (!KEEPS.test(a[0])) s.after = null
+      if (WRITES.test(a[0]) && s.current && !s.current.isClosed())
+        await docOf(s.current).then((d) => d && wrote.set(s.current!, d))
       s.said = ""
       s.busy = false
       s.until = 0

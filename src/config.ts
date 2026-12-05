@@ -16,7 +16,10 @@ export interface Config {
   idleMinutes: number
   /** A browser whose processes pass this much memory is stopped. */
   memoryMB: number
-  /** How many sessions the fresh browser holds at once. */
+  /** A fresh-browser session idle this long is parked: its tabs close, and its next command reopens them where they
+   * were, with its cookies and storage. 0 keeps every session open. */
+  parkMinutes: number
+  /** How many sessions the fresh browser holds open at once. Parked sessions don't count. */
   sessions: number
   /** One session drives a profile at a time, and the rest wait in line. Off: each session on a profile has its own window. */
   oneDriver: boolean
@@ -34,6 +37,7 @@ export const DEFAULTS: Config = {
   vault: "rbw",
   idleMinutes: 10,
   memoryMB: 3072,
+  parkMinutes: 2,
   sessions: 12,
   oneDriver: false,
   waitSeconds: 90,

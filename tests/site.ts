@@ -149,6 +149,21 @@ async function key() {
           return // never answered: the font stays loading
         case "/data.json":
           return setTimeout(() => send(200, '{"n":7}', { "content-type": "application/json" }), 500)
+        case "/swap":
+          // Two buttons whose order flips at each load, counted in localStorage, so a page reopened after a park
+          // gives each ref a different button. A click is kept in the button's data-n.
+          return send(
+            200,
+            page(
+              "Swap",
+              `<div id=box></div><div style="height:3000px"></div><script>
+                 const n = Number(localStorage.loads || 0) + 1; localStorage.loads = n
+                 for (const w of n % 2 ? ["Alpha", "Beta"] : ["Beta", "Alpha"]) {
+                   const b = document.createElement("button"); b.textContent = w; b.dataset.n = 0
+                   b.onclick = () => b.dataset.n++; box.append(b)
+                 }</script>`,
+            ),
+          )
         case "/other":
           return send(200, page("Other", "other"))
         case "/file.txt":
