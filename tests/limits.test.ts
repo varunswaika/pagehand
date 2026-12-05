@@ -2,6 +2,7 @@
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
+import zlib from "node:zlib"
 import { after, before, test } from "node:test"
 import { ask } from "../src/client.ts"
 import { spawn } from "node:child_process"
@@ -302,6 +303,71 @@ test("the run log keeps close, the server's own stops and closes, and classes th
     const st = (await h.run("stats")).out
     assert.match(st, /Events: .*stop-closed 1/)
     assert.match(st, /Classes: .*not-found 1/)
+  } finally {
+    await h.end()
+  }
+})
+
+// The red of a PNG's pixel (x, y), read with zlib alone: 8-bit, no interlace, as the browser writes it.
+function pixel(png: Buffer, x: number, y: number): number[] {
+  const w = png.readUInt32BE(16)
+  const bpp = png[25] === 6 ? 4 : 3
+  let data = Buffer.alloc(0)
+  for (let i = 8; i < png.length;) {
+    const len = png.readUInt32BE(i)
+    if (png.toString("latin1", i + 4, i + 8) === "IDAT") data = Buffer.concat([data, png.subarray(i + 8, i + 8 + len)])
+    i += 12 + len
+  }
+  const raw = zlib.inflateSync(data)
+  const stride = w * bpp
+  const rows: Buffer[] = []
+  for (let r = 0; r <= y; r++) {
+    const f = raw[r * (stride + 1)]
+    const row = Buffer.from(raw.subarray(r * (stride + 1) + 1, (r + 1) * (stride + 1)))
+    const up = rows[r - 1] || Buffer.alloc(stride)
+    for (let i = 0; i < stride; i++) {
+      const a = i >= bpp ? row[i - bpp] : 0
+      const b = up[i]
+      const c = i >= bpp ? up[i - bpp] : 0
+      const p = a + b - c
+      const pa = Math.abs(p - a),
+        pb = Math.abs(p - b),
+        pc = Math.abs(p - c)
+      const pr = pa <= pb && pa <= pc ? a : pb <= pc ? b : c
+      row[i] = (row[i] + (f === 1 ? a : f === 2 ? b : f === 3 ? (a + b) >> 1 : f === 4 ? pr : 0)) & 255
+    }
+    rows.push(row)
+  }
+  return [...rows[y].subarray(x * bpp, x * bpp + 3)]
+}
+
+test("a screenshot as the first command on a parked tab waits for the restored page to paint", async () => {
+  const h = home({}, { PAGEHAND_PARK_MS: "1500", PAGEHAND_SWEEP_MS: "300" })
+  try {
+    const S = ["--session", "q"]
+    assert.equal((await h.run(...S, "open", s.url + "/paint")).code, 0)
+    await h.run(...S, "eval", "new Promise((ok) => setTimeout(ok, 1800))")
+    await h.run(...S, "eval", "scrollTo(0, 400)")
+    let parked = false
+    for (const end = Date.now() + 15000; Date.now() < end && !parked; await sleep(300))
+      parked = /q \(parked/.test((await h.run("status")).out)
+    assert.ok(parked, "parked")
+    const file = path.join(h.dir, "late.png")
+    const shot = await h.run(...S, "screenshot", file)
+    assert.equal(shot.code, 0, shot.all)
+    assert.deepEqual(
+      pixel(fs.readFileSync(file), 10, 10),
+      [0, 200, 0],
+      "the shot caught the restore mid-paint: " + shot.all,
+    )
+    const after = await h.run(...S, "eval", "[Math.round(scrollY), sq.dataset.done].join()")
+    assert.equal(after.out.trim(), '"400,1"', after.all)
+    // A field typed into is not parked away: the tab stays open, so the value is still there for the next shot.
+    await h.run(...S, "fill", "#q", "kept")
+    await sleep(4000)
+    assert.doesNotMatch((await h.run("status")).out, /q \(parked/, "a page with a typed field was parked")
+    assert.equal((await h.run(...S, "screenshot", file)).code, 0)
+    assert.equal((await h.run(...S, "eval", "q.value")).out.trim(), '"kept"')
   } finally {
     await h.end()
   }

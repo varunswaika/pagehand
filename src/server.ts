@@ -521,6 +521,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     s.nextId = k.nextId
     s.current = cur
     s.seen = k.seen
+    s.restored = Date.now()
     log(`${s.name}: unparked after ${mins(k.at)} min`)
     // One line, always, so an agent knows its tabs were reopened, and whether a sign-in held.
     const cookies = (k.state?.cookies || []).length,
@@ -1463,6 +1464,12 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         const to = file(
           words.find((x) => picture.test(x) && x !== sel) || path.join(os.tmpdir(), `pagehand-${Date.now()}.png`),
         )
+        // A reopened page paints again from its load, as it did the first time: the first picture waits 2 s for it.
+        if (s.restored) {
+          const wait = s.restored + 2000 - Date.now()
+          s.restored = 0
+          if (wait > 0) await pause(wait)
+        }
         if (rest.some((x) => /^(--annotate|-a)$/.test(x))) return annotate(s, p, to)
         if (widths) {
           const full = rest.some((x) => /^(--full|-f)$/.test(x)),
