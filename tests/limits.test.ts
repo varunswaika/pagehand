@@ -276,3 +276,29 @@ test("a turn note is told once, within a day, and only on a one-driver profile",
     }
   }
 })
+
+test("the run log keeps close, the server's own stops and closes, and classes the answers", async () => {
+  const h = home({ idleMinutes: 0.05 }, { PAGEHAND_SWEEP_MS: "300" })
+  try {
+    await h.run("profiles", "add", "logged")
+    h.vault([])
+    await h.run("--profile", "logged", "signin", "No such item")
+    await h.run("--profile", "logged", "close")
+    await h.run("--session", "a", "open", s.url + "/form")
+    assert.ok(await stopped(h, "fresh"), "the fresh browser stopped by itself")
+    const log = fs
+      .readdirSync(path.join(h.dir, "runs"))
+      .map((f) => fs.readFileSync(path.join(h.dir, "runs", f), "utf8"))
+      .join("")
+    assert.match(log, / logged default signin 2 \d+ not-found\n/)
+    assert.match(log, / logged default close 0 \d+ -\n/)
+    assert.match(log, / logged - stop 0 \d+ stop-closed\n/)
+    assert.match(log, / fresh a close 0 \d+ idle-close\n/)
+    assert.match(log, / fresh - stop 0 \d+ stop-idle\n/)
+    const st = (await h.run("stats")).out
+    assert.match(st, /Events: .*stop-closed 1/)
+    assert.match(st, /Classes: .*not-found 1/)
+  } finally {
+    await h.end()
+  }
+})

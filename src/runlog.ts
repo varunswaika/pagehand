@@ -42,6 +42,15 @@ export const VERBS = [
 ]
 
 const CLASSES: [RegExp, string][] = [
+  [/\(it went in; /, "went-in"],
+  [/^✓ captcha solved/m, "captcha-solved"],
+  [/^✗ captcha image/m, "captcha-image"],
+  [/^✗ captcha needs/m, "captcha-varun"],
+  [/^✗ captcha blocked/m, "captcha-blocked"],
+  [/^✗ needs (a person|Varun)/m, "needs-varun"],
+  [/^✗ (not found|\d+ (vault )?items match)/m, "not-found"],
+  [/^✗ did not sign in|^✗ needs a look/m, "signin-failed"],
+  [/^✓ signed in|already signed in/m, "signed-in"],
   [/ is gone: the page redrew/, "stale-ref"],
   [/Unknown ref|is from an earlier page|is from another tab/, "unknown-ref"],
   [/No answer in \d+ seconds/, "deadline"],
@@ -64,15 +73,23 @@ const day = (d: Date) => d.toLocaleDateString("en-CA")
 /** Every verb the log names: the ones suggested, their other names, and an add-on's own. Any other is "unknown". */
 const named = (verb: string) =>
   VERBS.includes(verb) ||
-  ["navigate", "key", "done", "stop", "init", "import"].includes(verb) ||
+  ["navigate", "key", "done", "stop", "restart", "init", "import"].includes(verb) ||
   Object.hasOwn(addon.commands || {}, verb)
 
 /** Adds a line for a command that ran. */
-export function note(profile: string, session: string, verb: string, code: number, began: number, out: string) {
+export function note(
+  profile: string,
+  session: string,
+  verb: string,
+  code: number,
+  began: number,
+  out: string,
+  cls = "",
+) {
   try {
     fs.mkdirSync(RUNS, { recursive: true, mode: 0o700 })
-    const now = new Date(),
-      cls = CLASSES.find(([rx]) => rx.test(out))?.[1] || "-"
+    const now = new Date()
+    cls ||= CLASSES.find(([rx]) => rx.test(out))?.[1] || "-"
     const line = `${now.toTimeString().slice(0, 8)} ${profile} ${session} ${named(verb) ? verb : "unknown"} ${code} ${Date.now() - began} ${cls}\n`
     fs.appendFileSync(path.join(RUNS, day(now) + ".log"), line, { mode: 0o600 })
   } catch {
@@ -98,10 +115,13 @@ export function stats(days = 7): string {
   const files = fs.existsSync(RUNS)
     ? fs.readdirSync(RUNS).filter((f) => /^\d{4}-\d\d-\d\d\.log$/.test(f) && f.slice(0, 10) >= from)
     : []
+  // What the server did by itself (an idle close, a stop, a restart) is counted apart from commands.
+  const events = new Map<string, number>()
   for (const f of files)
     for (const l of fs.readFileSync(path.join(RUNS, f), "utf8").split("\n")) {
       const [, prof, , verb, code, ms, cls] = l.split(" ")
-      if (verb) rows.push({ prof, verb, code: Number(code), ms: Number(ms), cls })
+      if (/^(idle-close|stop-|restart)/.test(cls || "")) events.set(cls, (events.get(cls) || 0) + 1)
+      else if (verb) rows.push({ prof, verb, code: Number(code), ms: Number(ms), cls })
     }
   if (!rows.length) return `No commands logged in the last ${days} days.`
   const bad = rows.filter((r) => r.code)
@@ -123,6 +143,14 @@ export function stats(days = 7): string {
     const these = rows.filter((r) => r.verb === verb)
     out.push(`  ${verb} ${n}, ${these.filter((r) => r.code).length} failed, ${mid(these)} ms`)
   }
+  if (events.size)
+    out.push(
+      "Events: " +
+        [...events]
+          .sort((a, b) => b[1] - a[1])
+          .map(([c, n]) => `${c} ${n}`)
+          .join(", "),
+    )
   out.push(
     "Profiles: " +
       tally(rows, (r) => r.prof)

@@ -13,6 +13,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Several sessions drive a profile at once, each in its own window, so one session's tabs never hide another's. A tab a session's page opens is its own. A sign-in waits only while another session signs in to the same site. `oneDriver: true` (or an add-on's `oneDriver` hook) keeps one driver with a waiting line.
 - A sign-in that did not happen no longer exits 0: needs a person is 6, not found (or several items, unnamed) is 2, any other failure 1. Exit codes 5 and up print to stdout, as answers to act on.
 
+- The run log keeps `close`, and apart from commands the server's own idle closes, stops and restarts. Its classes name a click that went in, a challenge's outcome, and a sign-in's outcome. `stats` lists the events on their own line.
+
 ### Fixed
 
 - A click whose page stays busy afterwards (an upload, a slow page) answers ✓ and says it went in, instead of a timeout.
