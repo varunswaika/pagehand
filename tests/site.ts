@@ -131,6 +131,16 @@ async function key() {
           return send(200, page("Actions", ACTIONS))
         // A button whose page stays busy after the click, one that is disabled, one under a cover, and a global of
         // the page's own; and a web font that never loads.
+        // A button that shows itself 6 s after the page loads, and counts its clicks.
+        case "/late":
+          return send(
+            200,
+            page(
+              "Late",
+              `<button id=late style="display:none" onclick="this.dataset.n = +(this.dataset.n || 0) + 1">Late</button>
+               <script>setTimeout(() => (document.querySelector('#late').style.display = ''), 6000)</script>`,
+            ),
+          )
         case "/stuck":
           return send(200, page("Stuck", STUCK))
         case "/font":

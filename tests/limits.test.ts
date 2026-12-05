@@ -235,3 +235,19 @@ test("server serves a script's own Playwright, is in status, and goes when its s
     await h.end()
   }
 })
+
+test("a command dropped at its deadline does nothing more on the page", async () => {
+  const h = home({ deadlineSeconds: 3 })
+  try {
+    await h.run("open", s.url + "/late")
+    // The button shows after 6 s, so the click waits past the 3 s deadline. Dropped, it must not click when it shows.
+    const first = await h.run("--human", "click", "#late")
+    assert.match(first.all, /No answer in 3 seconds, so the command was dropped: it stops before its next step/)
+    await sleep(6000)
+    const again = await h.run("click", "#late")
+    assert.equal(again.code, 0, again.all)
+    assert.equal((await h.run("get", "attr", "#late", "data-n")).out.trim(), "1", "the dropped click went in as well")
+  } finally {
+    await h.end()
+  }
+})

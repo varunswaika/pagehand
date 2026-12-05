@@ -10,7 +10,7 @@ import { addon, NAME, say, type Backend, type Kit } from "./addon.ts"
 import { annotate } from "./annotate.ts"
 import { loadConfig, lockOf, noteOf, profileDir, RUN, shared as sharedName, socketOf, type Config } from "./config.ts"
 import { choose, fillForm } from "./forms.ts"
-import { glide, keys, pause, press, reach, rnd, settle, wheel } from "./human.ts"
+import { glide, keys, pause, press, reach, rnd, settle, wheel, type Turn } from "./human.ts"
 import { find, label, receipt, secrets, shoot, snapshot, steps, stuckOn } from "./look.ts"
 import { mask } from "./mask.ts"
 import { treeMB } from "./memory.ts"
@@ -783,6 +783,12 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     s.notes = []
     // What a command meets on its way, said after its answer: a ref found again after a redraw, a dialog answered.
     const told = () => s.notes.map((l) => "\n" + l).join("")
+    // A command dropped at its deadline stops at its next step on the page. This one waits up to 5 s for it to end, so
+    // the two never act on the page at once.
+    if (s.inflight) await Promise.race([s.inflight, pause(5000)])
+    s.inflight = undefined
+    const turn: Turn = (s.turn = { dropped: false })
+    let work: Promise<string> | undefined
     try {
       if (s.halted && (!READS.test(a[0]) || (a[0] === "get" && a.includes("--all"))))
         return {
@@ -795,7 +801,8 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       const late = new Promise<never>((_, no) => {
         timer = setTimeout(no, limit, STUCK)
       })
-      let r: Reply = { code: 0, out: await Promise.race([command(s, req), late]) }
+      work = command(s, req)
+      let r: Reply = { code: 0, out: await Promise.race([work, late]) }
       clearTimeout(timer)
       r.out += told()
       if (/\(it went in; /.test(r.out)) log(`${s.name} ${a[0]}: went in, then the page held it past its time`)
@@ -830,6 +837,12 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       if (e !== STUCK && /^(click|check|uncheck)$/.test(a[0]) && /Timeout \d+ms/.test(String((e as Error)?.message)))
         log(`${s.name} ${a[0]}: timed out at: ${steps(e) || "finding it"}`)
       if (e !== STUCK) return await masked(s, { code: 1, out: s.said + "✗ " + why(e) + told() })
+      turn.dropped = true
+      if (work)
+        s.inflight = work.then(
+          () => {},
+          () => {},
+        )
       const alive =
         s.current &&
         (await Promise.race([
@@ -856,7 +869,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       return {
         code: 1,
         out:
-          `✗ No answer in ${secs} seconds, so the command was dropped. ` +
+          `✗ No answer in ${secs} seconds, so the command was dropped: it stops before its next step on the page. ` +
           (alive
             ? "The page still answers."
             : say("stuck", {}, "The tab is stuck: the next command opens a fresh one at the same address.")),
