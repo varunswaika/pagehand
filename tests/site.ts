@@ -15,7 +15,7 @@ const page = (title: string, body: string) =>
 
 const FONT = `<style>@font-face{font-family:Never;src:url(/never.woff2)}h1{font-family:Never,sans-serif}</style>`
 const STUCK = `<button id=busy onclick="document.querySelector('#said').textContent='busy hit';const e=Date.now()+12000;while(Date.now()<e){}">Busy</button>
-<button id=off disabled>Off</button>
+<button id=off disabled>Off</button><input id=slow aria-label=Slow onclick="const e=Date.now()+11000;while(Date.now()<e){}">
 <div style="position:relative;display:inline-block"><button id=under>Under</button><div id=cover style="position:absolute;inset:0"></div></div>
 <p id=said></p><script>window.EDITOR = { ready: true }</script>`
 

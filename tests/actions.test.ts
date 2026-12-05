@@ -150,6 +150,9 @@ test("a click that went in on a busy page says so; one that could not says why",
     await out("click", "#off"),
     /Timeout 10000ms exceeded\. It was waiting for locator\('#off'\)\S*, and it is disabled\./,
   )
+  const fill = await h.run("--human", "fill", "#slow", "words")
+  assert.equal(fill.code, 1, "a fill whose focus click hung said it was done: " + fill.all)
+  assert.match(fs.readFileSync(path.join(h.dir, "run", "fresh.log"), "utf8"), /click: went in, then the page held it/)
   assert.match(await out("click", "#nowhere"), /and nothing on the page matches it\./)
   assert.match(await out("click", "#under"), /and <div id="cover"> lies over it and takes the click\./)
 })
@@ -164,8 +167,9 @@ test("a screenshot does not wait forever for a web font", async () => {
   assert.ok(fs.statSync(shot).size > 0)
 })
 
-test("eval --main sees the page's globals, and a missing one points to it", async () => {
+test("eval --main sees the page's globals", async () => {
   await h.run("open", s.url + "/stuck")
   assert.equal((await out("eval", "--main", "EDITOR.ready")).trim(), "true")
-  assert.match(await out("eval", "NOPE.x"), /NOPE is not defined\. If the page's own scripts define it, eval --main/)
+  // Playwright's own engine runs eval among the page's scripts already, so it does not point to --main.
+  assert.doesNotMatch(await out("eval", "NOPE.x"), /--main/)
 })
