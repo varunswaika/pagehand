@@ -1,7 +1,7 @@
 // Looking at the page and acting on it. One read of the aria tree serves snapshot, refs, receipts and labelled
 // screenshots. An action answers with what came of it: the field read back, then a new tab, a download, a new page, or
 // the lines of the page that changed.
-import type { Locator, Page } from "playwright"
+import type { Frame, Locator, Page } from "playwright"
 import { pause } from "./human.ts"
 import { mask, SECRET_FIELDS } from "./mask.ts"
 import type { Session, Shown } from "./session.ts"
@@ -16,13 +16,33 @@ export function docOf(p: Page): Promise<string> {
   return Promise.race([p.evaluate(() => String(performance.timeOrigin)).catch(() => ""), pause(3000).then(() => "")])
 }
 
-/** The values of the page's password and code fields, in every frame. */
+// What each frame said at its last read: how many password or code fields it had, and their values.
+const lastRead = new WeakMap<Frame, { fields: number; values: string[] }>()
+
+/**
+ * The values of the page's password and code fields, in every frame. A frame that does not answer in 3 seconds (a busy
+ * chart, a frame mid-load) is taken at its last read. Only when that read held such a field is the answer held back, as
+ * its value may have changed: a page with no password field never waits on this.
+ */
 export async function secrets(p: Page): Promise<string[]> {
-  const each = p.frames().map((f) => f.evaluate(SECRET_FIELDS).catch(() => [] as string[]))
-  const found = await Promise.race([Promise.all(each), pause(3000).then(() => null)])
-  if (!found)
-    throw new Error("The page did not say which of its fields are passwords in 3 seconds, so its answer is held back.")
-  return (found as string[][]).flat()
+  const late = Symbol("late")
+  const each = p.frames().map(async (f) => {
+    const r = await Promise.race([
+      f.evaluate(SECRET_FIELDS).catch(() => ({ fields: 0, values: [] as string[] })),
+      pause(3000).then(() => late),
+    ])
+    if (r !== late) {
+      lastRead.set(f, r as { fields: number; values: string[] })
+      return (r as { values: string[] }).values
+    }
+    const last = lastRead.get(f)
+    if (last?.fields)
+      throw new Error(
+        "A frame with a password field did not answer in 3 seconds, so the answer is held back. Try again.",
+      )
+    return last?.values || []
+  })
+  return (await Promise.all(each)).flat()
 }
 
 export interface Look {

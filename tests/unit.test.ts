@@ -6,6 +6,7 @@ import path from "node:path"
 import { test } from "node:test"
 import { slug } from "../src/client.ts"
 import { near } from "../src/config.ts"
+import { secrets } from "../src/look.ts"
 import { haul, press } from "../src/human.ts"
 import { hide, mask } from "../src/mask.ts"
 import { rawId } from "../src/passkey.ts"
@@ -25,6 +26,22 @@ test("mask hides long values anywhere, short ones only as a field's value", () =
   assert.equal(mask('+ textbox "Pin" [ref=e2]*: ab', ["ab"]), '+ textbox "Pin" [ref=e2]*: ••••')
   // An eval that returns JSON.stringify of the page's values: the password is escaped twice.
   assert.equal(mask(JSON.stringify(JSON.stringify(['pa"ss'])), ['pa"ss']), JSON.stringify(JSON.stringify(["••••"])))
+})
+
+test("a frame that does not answer holds an answer back only when its last read held a password field", async () => {
+  // A chart that keeps its frame busy past 3 s, on a page with no password field, must not stop a read (5 Dec 2026).
+  let said: { fields: number; values: string[] } = { fields: 0, values: [] },
+    busy = false
+  const frame = { evaluate: () => (busy ? new Promise(() => {}) : Promise.resolve(said)) }
+  const page = { frames: () => [frame] } as any
+  assert.deepEqual(await secrets(page), [])
+  busy = true
+  assert.deepEqual(await secrets(page), [])
+  busy = false
+  said = { fields: 1, values: ["Typed-Secret-1"] }
+  assert.deepEqual(await secrets(page), ["Typed-Secret-1"])
+  busy = true
+  await assert.rejects(secrets(page), /did not answer in 3 seconds, so the answer is held back/)
 })
 
 test("hide scrubs secrets from errors", () => {
