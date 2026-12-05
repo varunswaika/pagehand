@@ -320,10 +320,15 @@ test("an idle fresh session is parked, and its next command finds it as it was",
     const refs = (await h.run(...S, "snapshot", "-i")).out
     const greet = refs.match(/button "Greet" \[ref=(e\d+)\]/)![1]
     assert.ok(await parked("p"), "parked")
-    // Cookies, both storages and the refs come back, and nothing is said.
+    // Cookies, both storages and the refs come back, and one line says so.
     const back = await h.run(...S, "eval", "[localStorage.x, sessionStorage.y, document.cookie].join()")
-    assert.equal(back.out.trim(), '"1,2,c=3"', back.all)
-    assert.doesNotMatch(back.all, /idle|reads differently/)
+    assert.equal(back.out.trim().split("\n").at(-1), '"1,2,c=3"', back.all)
+    assert.match(
+      back.out,
+      /^↻ Reopened at .*\/form: this session sat idle \d+ min.* Its 1 cookie came back, so a sign-in it had holds\.\n/,
+      back.all,
+    )
+    assert.doesNotMatch(back.all, /reads differently/)
     assert.doesNotMatch((await h.run("status")).out, /p \(parked/)
     assert.ok(await parked("p"), "parked again")
     const click = await h.run(...S, "click", "@" + greet)
