@@ -11,7 +11,7 @@ import { annotate } from "./annotate.ts"
 import { loadConfig, lockOf, noteOf, profileDir, RUN, shared as sharedName, socketOf, type Config } from "./config.ts"
 import { choose, fillForm } from "./forms.ts"
 import { glide, keys, pause, press, reach, rnd, settle, wheel } from "./human.ts"
-import { find, label, receipt, secrets, shoot, snapshot, stuckOn } from "./look.ts"
+import { find, label, receipt, secrets, shoot, snapshot, steps, stuckOn } from "./look.ts"
 import { mask } from "./mask.ts"
 import { treeMB } from "./memory.ts"
 import { detach, type WebAuthn } from "./passkey.ts"
@@ -794,6 +794,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       let r: Reply = { code: 0, out: await Promise.race([command(s, req), late]) }
       clearTimeout(timer)
       r.out += told()
+      if (/\(it went in; /.test(r.out)) log(`${s.name} ${a[0]}: went in, then the page held it past its time`)
       if (addon.after) r = await addon.after(kit, s, req, r.out)
       if (!addon.noWarnings && !s.halted && s.current && !s.current.isClosed()) {
         // The last navigation's status counts only while the tab is still at that address.
@@ -821,6 +822,9 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         }
       }
       s.after = null
+      // What a click was doing when its time ran out, so a click reported failed can be checked later.
+      if (e !== STUCK && /^(click|check|uncheck)$/.test(a[0]) && /Timeout \d+ms/.test(String((e as Error)?.message)))
+        log(`${s.name} ${a[0]}: timed out at: ${steps(e) || "finding it"}`)
       if (e !== STUCK) return await masked(s, { code: 1, out: s.said + "✗ " + why(e) + told() })
       const alive =
         s.current &&
@@ -911,7 +915,9 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
           })
         }
         const l = await find(s, p, rest[0])
-        return receipt(s, p, `clicked ${label(s, rest[0])}`, () => (s.human ? press(s, l, t) : l.click(t)))
+        return receipt(s, p, `clicked ${label(s, rest[0])}`, () => (s.human ? press(s, l, t) : l.click(t)), {
+          clicks: true,
+        })
       }
       case "hover": {
         const l = await find(s, p, rest[0])
@@ -960,7 +966,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
             if (!s.human) return l.setChecked(on, t)
             if ((await l.isChecked(t)) !== on) await press(s, l, t)
           },
-          { field: l, sel: rest[0] },
+          { field: l, sel: rest[0], clicks: true },
         )
       }
       case "fill-form":
@@ -1061,7 +1067,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         p.on("framenavigated", moved!)
         const r = await Promise.race([ran, left])
           .catch((e) => {
-            if (main || !/is not defined/.test(String(e?.message))) throw e
+            if (main || !apart || !/is not defined/.test(String(e?.message))) throw e
             throw new Error(
               String(e.message).split("\n")[0] +
                 `. If the page's own scripts define it, eval --main runs among them: ${NAME()} eval --main <js>`,

@@ -330,6 +330,18 @@ export function stuckOn(log: string[]): string {
   return ""
 }
 
+/** The last steps of an action's call log, for the profile's log: what it was doing when time ran out. */
+export function steps(e: unknown): string {
+  return String((e as Error)?.message || e)
+    .split("\n")
+    .filter((l) =>
+      /(attempting|performing|retrying) \w+ action|\w+ action done|element is|intercepts|scheduled navigations/.test(l),
+    )
+    .slice(-3)
+    .map((l) => l.trim().replace(/^- /, "").slice(0, 120))
+    .join("; ")
+}
+
 /** A click whose events went in, though the page then held Playwright past its time (a busy page, an upload, a slow
  * navigation): it happened, so it is not a failure. */
 export function wentIn(e: unknown): boolean {
@@ -350,7 +362,8 @@ export async function receipt(
   p: Page,
   what: string | (() => string),
   act: () => Promise<unknown>,
-  o: { field?: Locator; sel?: string } = {},
+  // clicks: the action is a click alone, so one whose events went in happened even if the page then held it.
+  o: { field?: Locator; sel?: string; clicks?: boolean } = {},
 ): Promise<string> {
   const say = () => "✓ " + (typeof what === "function" ? what() : what) + busy
   const doc0 = await docOf(p)
@@ -367,7 +380,7 @@ export async function receipt(
   try {
     await act()
   } catch (e) {
-    if (!wentIn(e)) {
+    if (!o.clicks || !wentIn(e)) {
       p.off("download", onDownload)
       throw e
     }
