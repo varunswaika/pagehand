@@ -37,8 +37,9 @@ Ending:  close   ends your session, and stops the browser when no one else is on
 Aliases: goto and navigate are open; key is press; done and stop are close.
 Other:   stats [days] | status | profiles | profiles add <name> | profiles remove <name> | help | version
 
-<sel> is @eN from the last snapshot, a CSS selector, text=Save, or role=button[name="Save"]. An action answers with
-what came of it: the field read back, what changed on the page, a dialog, a new tab or a new page.
+<sel> is @eN from the last snapshot, a CSS selector, text=Save, role=button[name="Save"], or a label in words
+("Time zone"). An action answers with what came of it: the field read back, what changed on the page, a dialog, a new
+tab or a new page.
 Exit codes: 0 done, 1 failed, 2 not found, 3 the profile or a seat stayed busy, 5 a site warned (the session then only
 reads), 6 needs a person (a locked vault, an SMS, a push). 0 and 5 and up print to stdout, the rest to stderr.
 A reopened session's ↻ line, and what eval and get met on the way, go to stderr, so their stdout is the answer alone.
