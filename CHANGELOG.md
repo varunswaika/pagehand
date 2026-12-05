@@ -13,6 +13,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A click whose page stays busy afterwards (an upload, a slow page) answers ✓ and says it went in, instead of a timeout.
 - A click or read that times out says why: nothing matches, or the element is disabled, hidden, moving or covered.
 - A command dropped at its deadline no longer goes on acting on the page: it stops before its next step (a key, a click, a scroll, a field), and the next command waits up to 5 s for it to end.
+- "Your turn ended" is told only on a one-driver profile, and only within a day. A note left from an old one-driver setup no longer greets a new session of the same name.
 - A screenshot no longer fails on a page whose web fonts never load. After 5 s it is taken without them, and says so.
 
 ### Changed

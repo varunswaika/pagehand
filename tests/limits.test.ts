@@ -192,7 +192,7 @@ test("a server under a tag keeps its own files by the tag", async () => {
     assert.equal(b.code, 0, b.out)
     assert.match(b.out, /Waited \d+ s for a/)
     const released = path.join(h.dir, "run", "shared.t.released.json")
-    assert.deepEqual(JSON.parse(fs.readFileSync(released, "utf8")), { a: "b" })
+    assert.equal(JSON.parse(fs.readFileSync(released, "utf8")).a.by, "b")
     assert.ok(!fs.existsSync(path.join(h.dir, "run", "shared.released.json")))
     assert.ok(fs.existsSync(path.join(h.dir, "run", "shared.t.lock")))
     await h.end()
@@ -249,5 +249,30 @@ test("a command dropped at its deadline does nothing more on the page", async ()
     assert.equal((await h.run("get", "attr", "#late", "data-n")).out.trim(), "1", "the dropped click went in as well")
   } finally {
     await h.end()
+  }
+})
+
+test("a turn note is told once, within a day, and only on a one-driver profile", async () => {
+  for (const oneDriver of [true, false]) {
+    const h = home({ oneDriver })
+    try {
+      await h.run("profiles", "add", "shared")
+      const day = 86400000
+      fs.mkdirSync(path.join(h.dir, "run"), { recursive: true })
+      fs.writeFileSync(
+        path.join(h.dir, "run", "shared.released.json"),
+        JSON.stringify({ a: "x", c: { by: "x", at: Date.now() - 2 * day }, e: { by: "x", at: Date.now() } }),
+      )
+      const told = async (session: string) => {
+        const r = await h.run("--profile", "shared", "--session", session, "get", "url")
+        await h.run("--profile", "shared", "--session", session, "close")
+        return /Your turn on shared ended/.test(r.out)
+      }
+      assert.equal(await told("a"), false, "an old note without a time was told")
+      assert.equal(await told("c"), false, "a note two days old was told")
+      assert.equal(await told("e"), oneDriver, oneDriver ? "a fresh note was not told" : "told without oneDriver")
+    } finally {
+      await h.end()
+    }
   }
 })
