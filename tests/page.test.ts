@@ -1,5 +1,6 @@
 // Page commands on the fake site: snapshot, click and fill by @ref, masking, and warnings that stop a session.
 import assert from "node:assert/strict"
+import fs from "node:fs"
 import { after, before, test } from "node:test"
 import { home, type Home } from "./helpers.ts"
 import { site, type Site } from "./site.ts"
@@ -99,6 +100,58 @@ test("password and code fields read •••• in every answer", async () => {
   assert.match(said, /Short" [^\n]*: ••••/)
   assert.ok(said.includes("person@example.test") && said.includes("plain words"), "plain fields read as they are")
   await h.run(S, m, "close")
+})
+
+test("open and screenshot say the page's status and heading, and warn of an error page", async () => {
+  const S = ["--session", "about"]
+  const ok = await h.run(...S, "open", s.url + "/form")
+  assert.match(ok.out, /\n {2}HTTP 200 · h1 "Form"\n?$/, ok.all)
+  assert.doesNotMatch(ok.all, /⚠/)
+  const gone = await h.run(...S, "open", s.url + "/gone")
+  assert.equal(gone.code, 0, gone.all)
+  assert.match(
+    gone.out,
+    /HTTP 404 · h1 "We can't find that client"\n⚠ This looks like an error page, not the page itself: HTTP 404/,
+  )
+  const oops = await h.run(...S, "open", s.url + "/oops")
+  assert.match(
+    oops.out,
+    /HTTP 200 · h1 "Something went wrong"\n⚠ This looks like an error page[^\n]*heading says "Something went wrong"/,
+  )
+  const shot = await h.run(...S, "screenshot", "oops.png")
+  assert.match(
+    shot.out,
+    /✓ Screenshot saved to .*oops\.png\n {2}"Something went wrong" at .*\/oops · HTTP 200 · h1 "Something went wrong"\n⚠/,
+    shot.all,
+  )
+  await h.run(...S, "close")
+})
+
+test("a screenshot waits for the page to be still; --widths takes one at each width", async () => {
+  const S = ["--session", "still"]
+  await h.run(...S, "open", s.url + "/lazy")
+  const shot = await h.run(...S, "screenshot", "lazy.png", "--full")
+  assert.equal(shot.code, 0, shot.all)
+  assert.equal(
+    (await h.run(...S, "eval", "chart.dataset.done")).out.trim(),
+    '"1"',
+    "the shot did not wait for the chart",
+  )
+  assert.doesNotMatch(shot.all, /not still/)
+  await h.run(...S, "set", "viewport", "1000", "700")
+  const both = await h.run(...S, "screenshot", "w.png", "--widths", "1440,390")
+  assert.equal(both.code, 0, both.all)
+  const files = [...both.out.matchAll(/✓ (\d+)x(\d+): (\S+\.png)/g)]
+  assert.deepEqual(
+    files.map((m) => m[1] + "x" + m[2]),
+    ["1440x900", "390x844"],
+    both.all,
+  )
+  for (const m of files) assert.equal(fs.readFileSync(m[3]).readUInt32BE(16), Number(m[1]))
+  assert.equal((await h.run(...S, "eval", "innerWidth")).out.trim(), "1000", "the view was not put back")
+  const bad = await h.run(...S, "screenshot", "w.png", "--widths", "wide")
+  assert.equal(bad.code, 1)
+  await h.run(...S, "close")
 })
 
 for (const [path, what] of [

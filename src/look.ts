@@ -305,6 +305,65 @@ export async function quiet(p: Page, since: number) {
   }
 }
 
+/**
+ * Before a picture: waits until the page is still, so a chart is not caught mid-draw. Still is 500 ms with none of the
+ * page's own document or data requests from the last 10 s in flight, no change to its elements, no layout shift and no
+ * finite animation running. Time already quiet before the call counts, as the page's resource and layout-shift
+ * timings show it, so a page long at rest waits 250 ms. It waits up to cap, and then says what kept moving ("" when it
+ * went still).
+ */
+export async function steady(p: Page, cap = 5000): Promise<string> {
+  const end = Date.now() + cap
+  const pending = () => [...(flights.get(p)?.values() || [])].some((t) => t > Date.now() - 10000)
+  while (Date.now() < end - 500 && pending()) await pause(50)
+  if (pending()) return "its requests were still loading"
+  const left = Math.max(600, end - Date.now())
+  return Promise.race([
+    p
+      .evaluate((cap) => {
+        return new Promise<string>((done) => {
+          const t0 = performance.now(),
+            moved = new Set<string>(),
+            loads = performance.getEntriesByType("resource") as PerformanceResourceTiming[]
+          let last = Math.max(t0 - 250, ...loads.map((e) => e.responseEnd))
+          const bump = (why: string, at = performance.now()) => {
+            if (at > last) last = at
+            if (at > t0 - 500) moved.add(why)
+          }
+          const o = new MutationObserver(() => bump("it kept changing"))
+          o.observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
+          let shift: PerformanceObserver | undefined
+          try {
+            shift = new PerformanceObserver((l) => {
+              for (const e of l.getEntries()) bump("its layout kept shifting", e.startTime)
+            })
+            shift.observe({ type: "layout-shift", buffered: true })
+          } catch {
+            /* no layout-shift entries in this browser */
+          }
+          const tick = () => {
+            const now = performance.now()
+            if (
+              document
+                .getAnimations()
+                .some((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity)
+            )
+              bump("an animation was running")
+            if (now - last >= 500 || now - t0 >= cap) {
+              o.disconnect()
+              shift?.disconnect()
+              return done(now - last >= 500 ? "" : [...moved].join(", "))
+            }
+            setTimeout(tick, 50)
+          }
+          setTimeout(tick, 50)
+        })
+      }, left)
+      .catch(() => ""),
+    pause(left + 1000).then(() => "it did not answer"),
+  ])
+}
+
 let fontless = 0
 /**
  * Takes a picture. Playwright's screenshot first waits for the page's web fonts, and a font that never finishes loading

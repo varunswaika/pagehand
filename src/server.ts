@@ -11,7 +11,7 @@ import { annotate } from "./annotate.ts"
 import { loadConfig, lockOf, noteOf, profileDir, RUN, shared as sharedName, socketOf, type Config } from "./config.ts"
 import { choose, fillForm } from "./forms.ts"
 import { glide, keys, pause, press, reach, rnd, settle, wheel, type Turn } from "./human.ts"
-import { docOf, find, label, receipt, secrets, shoot, snap, snapshot, steps, stuckOn } from "./look.ts"
+import { docOf, find, label, receipt, secrets, shoot, snap, steady, snapshot, steps, stuckOn } from "./look.ts"
 import { mask } from "./mask.ts"
 import { treeMB } from "./memory.ts"
 import { detach, type WebAuthn } from "./passkey.ts"
@@ -20,7 +20,7 @@ import { nearVerb, note, prune } from "./runlog.ts"
 import type { Session } from "./session.ts"
 import { passkey, signin } from "./signin.ts"
 import { vaultOf } from "./vault.ts"
-import { look, siteOf, warning } from "./warn.ts"
+import { broken, look, siteOf, warning } from "./warn.ts"
 import { bare, listen, network } from "./watch.ts"
 
 export interface Request {
@@ -855,6 +855,32 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     })
   }
 
+  // What a page is: its HTTP status, while the tab is still at that address, and its title and first heading on show,
+  // as a line for an answer, with a ⚠ line when it looks like the app's error or not-found state rather than the page.
+  async function about(p: Page): Promise<{ title: string; line: string }> {
+    const nav = status.get(p),
+      code = nav && nav.url.split("#")[0] === p.url().split("#")[0] ? nav.code : undefined
+    const [title, h1] = (await Promise.race([
+      p
+        .evaluate(() => {
+          const h = [...document.querySelectorAll("h1")].find((e) => e.checkVisibility()) as HTMLElement | undefined
+          return [document.title, (h?.innerText || "").replace(/\s+/g, " ").trim()]
+        })
+        .catch(() => null),
+      pause(3000).then(() => null),
+    ])) || ["", ""]
+    const cut = (t: string) => (t.length > 80 ? t.slice(0, 80) + "…" : t)
+    const bad = broken({ code, title, h1 })
+    return {
+      title,
+      line:
+        `\n  ${code ? `HTTP ${code} · ` : ""}${h1 ? `h1 "${cut(h1)}"` : "no h1"}` +
+        (bad
+          ? `\n⚠ This looks like an error page, not the page itself: ${cut(bad)}. Check the address and the login before you use or report it.`
+          : ""),
+    }
+  }
+
   // A tab whose page crashed or stopped answering is no more use, so the next command gets a fresh one at its address.
   async function page(s: Session): Promise<Page> {
     if (s.current && dead.has(s.current)) {
@@ -972,7 +998,11 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       config.deadlineSeconds * 1000 +
       ((a[0] === "wait" && Number(a[1])) || 0) +
       typing +
-      (/^(signin|passkey|fill-form)$/.test(a[0]) || (a[0] === "get" && a.includes("--all")) ? 60000 : 0)
+      (/^(signin|passkey|fill-form)$/.test(a[0]) || (a[0] === "get" && a.includes("--all")) ? 60000 : 0) +
+      (a[0] === "screenshot" && a.some((x) => /^(--full|-f)$/.test(x)) ? 60000 : 0) +
+      (a[0] === "screenshot" && a.includes("--widths")
+        ? 30000 * (a[a.indexOf("--widths") + 1] || "").split(",").length
+        : 0)
     s.notes = []
     // What a command meets on its way, said after its answer: a ref found again after a redraw, a dialog answered.
     const told = () => s.notes.map((l) => "\n" + l).join("")
@@ -1107,7 +1137,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       case "open":
       case "navigate":
       case "goto":
-        return go(s, p, rest[0])
+        return (await go(s, p, rest[0])) + (await about(p)).line
       case "back":
         await p.goBack({ waitUntil: "domcontentloaded", timeout: 30000 })
         if (s.human) await settle(s, p)
@@ -1293,7 +1323,13 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         return r === undefined ? "undefined" : JSON.stringify(r)
       }
       case "screenshot": {
-        // screenshot [sel] [path] [--full]: a word that ends as a picture does is the path; another is the thing to draw.
+        // screenshot [sel] [path] [--full] [--widths 1440,390x844]: a word that ends as a picture does is the path;
+        // another is the thing to draw. --widths takes one picture at each width, path-<width>.png, then puts the
+        // view back. A width may name its height; else it is 900, or 844 under 700 wide, as a phone's.
+        const wi = rest.indexOf("--widths"),
+          widths = wi >= 0 ? rest.splice(wi, 2)[1] || "" : ""
+        if (wi >= 0 && !/^\d+(x\d+)?(,\d+(x\d+)?)*$/.test(widths))
+          throw new Error("screenshot [path] --widths 1440,390 (a width may name its height: 390x844)")
         const words = rest.filter((x) => !/^(--full|-f|--annotate|-a)$/.test(x)),
           picture = /\.(png|jpe?g)$/i
         const sel = words.length > 1 || (words[0] && !picture.test(words[0])) ? words[0] : null
@@ -1301,10 +1337,44 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
           words.find((x) => picture.test(x) && x !== sel) || path.join(os.tmpdir(), `pagehand-${Date.now()}.png`),
         )
         if (rest.some((x) => /^(--annotate|-a)$/.test(x))) return annotate(s, p, to)
+        if (widths) {
+          const full = rest.some((x) => /^(--full|-f)$/.test(x)),
+            lines: string[] = []
+          try {
+            for (const size of widths.split(",")) {
+              const [width, h] = size.split("x").map(Number),
+                height = h || (width < 700 ? 844 : 900),
+                at = to.replace(/(\.\w+)$/, `-${size}$1`)
+              await p.setViewportSize({ width, height })
+              const moving = await steady(p, full ? 8000 : 5000)
+              const note = await shoot(p, () =>
+                p.screenshot({ path: at, fullPage: full, timeout: full ? 90000 : 30000 }),
+              )
+              lines.push(
+                `✓ ${width}x${height}: ${at}${note}${moving ? ` (not still after ${full ? 8 : 5} s, as ${moving})` : ""}`,
+              )
+            }
+          } finally {
+            await p.setViewportSize({ width: s.view.width, height: s.view.height }).catch(() => {})
+          }
+          const it = await about(p)
+          return `${lines.join("\n")}\n  "${it.title}" at ${p.url()}${it.line.replace(/^\n {2}/, " · ")}`
+        }
         const l = sel ? await find(s, p, sel) : null,
           fullPage = rest.some((x) => /^(--full|-f)$/.test(x))
-        const note = await shoot(p, () => (l ? l.screenshot({ path: to, ...t }) : p.screenshot({ path: to, fullPage })))
-        return `✓ Screenshot saved to ${to}${note}`
+        const moving = await steady(p, fullPage ? 8000 : 5000)
+        const note = await shoot(p, () =>
+          l
+            ? l.screenshot({ path: to, ...t })
+            : p.screenshot({ path: to, fullPage, timeout: fullPage ? 90000 : 30000 }),
+        )
+        const it = await about(p)
+        return (
+          `✓ Screenshot saved to ${to}${note}\n  "${it.title}" at ${p.url()}${it.line.replace(/^\n {2}/, " · ")}` +
+          (moving
+            ? `\n(The page was not still after ${fullPage ? 8 : 5} s, as ${moving}: the picture may catch it mid-change.)`
+            : "")
+        )
       }
       case "download": {
         const l = await find(s, p, rest[0])
