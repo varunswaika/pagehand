@@ -56,7 +56,7 @@ Settings go in `$XDG_CONFIG_HOME/pagehand/config.json`, all optional: `vault`, `
 
 ## Speed
 
-A command to an open browser takes 32 ms (a screenshot, 55 ms). The first call, which starts Chromium, takes 382 ms; Playwright's `playwright screenshot`, which starts a new browser each time, takes 442 ms. Measured with hyperfine on a local page, Intel Core Ultra 7 265K, Linux, 3 December 2026 (`make bench`).
+A command to an open browser takes 32 ms. A screenshot first waits for the page to be still, so it takes at least 250 ms. The first call, which starts Chromium, takes 382 ms; Playwright's `playwright screenshot`, which starts a new browser each time, takes 442 ms. Measured with hyperfine on a local page, Intel Core Ultra 7 265K, Linux, 3 December 2026 (`make bench`).
 
 ## Build and test
 
