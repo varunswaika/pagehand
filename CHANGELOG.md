@@ -10,6 +10,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- Several sessions drive a profile at once, each in its own window, so one session's tabs never hide another's. A tab a session's page opens is its own. A sign-in waits only while another session signs in to the same site. `oneDriver: true` (or an add-on's `oneDriver` hook) keeps one driver with a waiting line.
 - A sign-in that did not happen no longer exits 0: needs a person is 6, not found (or several items, unnamed) is 2, any other failure 1. Exit codes 5 and up print to stdout, as answers to act on.
 
 ### Fixed
@@ -20,9 +21,6 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - "Your turn ended" is told only on a one-driver profile, and only within a day. A note left from an old one-driver setup no longer greets a new session of the same name.
 - A screenshot no longer fails on a page whose web fonts never load. After 5 s it is taken without them, and says so.
 
-### Changed
-
-- Several sessions drive a profile at once, each in its own window, so one session's tabs never hide another's. A tab a session's page opens is its own. A sign-in waits only while another session signs in to the same site. `oneDriver: true` (or an add-on's `oneDriver` hook) keeps one driver with a waiting line.
 
 ## [0.1.2] - 2026-12-03
 
