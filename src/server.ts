@@ -811,7 +811,11 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       clearTimeout(timer)
       r.out += told()
       if (/\(it went in; /.test(r.out)) log(`${s.name} ${a[0]}: went in, then the page held it past its time`)
-      if (addon.after) r = await addon.after(kit, s, req, r.out)
+      r.code = answered(a[0], r.out)
+      if (addon.after) {
+        const mine = await addon.after(kit, s, req, r.out)
+        r = { ...mine, code: mine.code || r.code }
+      }
       if (!addon.noWarnings && !s.halted && s.current && !s.current.isClosed()) {
         // The last navigation's status counts only while the tab is still at that address.
         const nav = status.get(s.current)
@@ -1252,6 +1256,15 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
 }
 
 /** Takes the start lock, or answers false when a live server holds it. */
+/** The exit code of a sign-in's answer, which says how it went rather than throwing: ✗ needs a person (or Varun) is 6,
+ * ✗ not found (or several items, unnamed) is 2, any other ✗ is 1. Other verbs' answers are page text, so they are left at 0. */
+export function answered(verb: string, out: string): number {
+  if (!/^_?(signin|passkey|login)$/.test(verb)) return 0
+  const first = out.split("\n").find((l) => l.trim()) || ""
+  if (!first.startsWith("✗")) return 0
+  return /^✗ needs (a person|Varun)/.test(first) ? 6 : /^✗ (not found|\d+ vault items match)/.test(first) ? 2 : 1
+}
+
 export function takeLock(file: string): boolean {
   for (let i = 0; i < 2; i++) {
     try {
