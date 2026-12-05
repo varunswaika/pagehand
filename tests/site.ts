@@ -205,6 +205,20 @@ async function key() {
                  if (++n === 10) { clearInterval(t); chart.dataset.done = "1" } }, 200)</script>`,
             ),
           )
+        case "/paint":
+          // Paints late: a web font that answers after 0.3 s, and a green square 1.5 s after load. A field, and a tall page to scroll.
+          return send(
+            200,
+            page(
+              "Paint",
+              `<style>@font-face{font-family:Slow;src:url(/slowfont)}body{margin:0;font-family:Slow,sans-serif}
+               #sq{position:fixed;left:0;top:0;width:60px;height:60px;background:#fff}</style>
+               <div id=sq></div><input id=q style="margin:70px 0 0 0"><div style="height:3000px"></div>
+               <script>setTimeout(() => { sq.style.background = "rgb(0,200,0)"; sq.dataset.done = "1" }, 1500)</script>`,
+            ),
+          )
+        case "/slowfont":
+          return void setTimeout(() => send(404, "no"), 300)
         case "/other":
           return send(200, page("Other", "other"))
         case "/file.txt":

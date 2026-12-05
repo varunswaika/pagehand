@@ -41,6 +41,8 @@ export interface Session extends Pointer {
   until: number
   human: boolean
   /** Loads ads and trackers (--ads), where the fresh browser blocks them. */
+  /** When a parked session was reopened, until its first picture. */
+  restored?: number
   ads?: boolean
   /** What a site warned with. While set, only reading commands run, until close. */
   halted: string
