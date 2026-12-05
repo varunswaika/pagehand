@@ -45,6 +45,8 @@ export interface Session extends Pointer {
   webauthn: WebAuthn | null
   /** Said before the next answer. */
   said: string
+  /** Said on stderr before the next answer, so a script that reads the answer from stdout gets only the answer. */
+  aside: string
   /** Said after this command's answer: a ref found again, a dialog answered. */
   notes: string[]
   /** The page the refs are from, and which document it showed. */

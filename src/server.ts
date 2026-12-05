@@ -45,6 +45,8 @@ export interface Reply {
   last?: boolean
   /** The run log's class, where the words can't tell it. */
   cls?: string
+  /** Said on stderr, before the answer: a reopened session, or what eval and get met on the way. */
+  aside?: string
 }
 
 /** Exit codes: 0 done, 1 failed, 3 the profile or a seat stayed busy, 5 a site warned. */
@@ -455,7 +457,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       : out
         ? `Its ${many} came back, but the page now asks to sign in: sign in again.`
         : `Its ${many} came back, so a sign-in it had holds.`
-    s.said += say(
+    s.aside += say(
       "unpark",
       { minutes: mins(k.at), url: where, cookies, signedOut: out, lost: lost.join(", "), changed },
       `↻ Reopened${where}: this session sat idle ${mins(k.at)} min, so its tabs were closed to save memory. ${held}` +
@@ -674,6 +676,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         halted: "",
         webauthn: null,
         said: "",
+        aside: "",
         notes: [],
         refDoc: "",
         refInfo: new Map(),
@@ -982,10 +985,10 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   // The answer never carries a password or one-time code that is in the page's fields.
   async function masked(s: Session, r: Reply): Promise<Reply> {
     const p = s.current
-    if (!r.out || r.out === "✓ Done" || !p || p.isClosed()) return r
+    if (!(r.out || r.aside) || r.out === "✓ Done" || !p || p.isClosed()) return r
     const found = await secrets(p).catch((e) => e as Error)
-    if (found instanceof Error) return r.code ? r : { code: 1, out: "✗ " + found.message }
-    return { ...r, out: mask(r.out, found) }
+    if (found instanceof Error) return r.code ? r : { code: 1, out: "✗ " + found.message, aside: r.aside }
+    return { ...r, out: mask(r.out, found), ...(r.aside ? { aside: mask(r.aside, found) } : {}) }
   }
 
   // Each command has a deadline, so one that never answers cannot hold the session's later ones.
@@ -1051,20 +1054,22 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
           }
         }
       }
-      return await masked(s, { ...r, out: s.said + r.out })
+      // eval and get answer with a value a script may parse, so what they met on the way goes on stderr.
+      const value = /^(eval|get)$/.test(a[0])
+      return await masked(s, { ...r, out: (value ? "" : s.said) + r.out, aside: s.aside + (value ? s.said : "") })
     } catch (e) {
       if (e !== STUCK && addon.failed) {
         const r = await addon.failed(kit, s, req, e, s.said)
         if (r) {
           s.after = null
-          return await masked(s, r)
+          return await masked(s, { ...r, aside: s.aside + (r.aside || "") })
         }
       }
       s.after = null
       // What a click was doing when its time ran out, so a click reported failed can be checked later.
       if (e !== STUCK && /^(click|check|uncheck)$/.test(a[0]) && /Timeout \d+ms/.test(String((e as Error)?.message)))
         log(`${s.name} ${a[0]}: timed out at: ${steps(e) || "finding it"}`)
-      if (e !== STUCK) return await masked(s, { code: 1, out: s.said + "✗ " + why(e) + told() })
+      if (e !== STUCK) return await masked(s, { code: 1, out: s.said + "✗ " + why(e) + told(), aside: s.aside })
       turn.dropped = true
       if (work)
         s.inflight = work.then(
@@ -1110,6 +1115,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       if (WRITES.test(a[0]) && s.current && !s.current.isClosed())
         await docOf(s.current).then((d) => d && wrote.set(s.current!, d))
       s.said = ""
+      s.aside = ""
       s.busy = false
       s.until = 0
       s.last = last = Date.now()

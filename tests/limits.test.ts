@@ -140,7 +140,8 @@ test("an idle browser stops, and its profile keeps its cookies", async () => {
     fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), idleMinutes: 10 }))
     // The session's next command finds its tab where it was.
     const back = await h.run(...P, "get", "url")
-    assert.match(back.out, /stopped while idle[^]*\/cookie\s*$/, back.all)
+    assert.match(back.err, /stopped while idle/, back.all)
+    assert.match(back.out, /^http:\/\/[^\n]*\/cookie\n$/, back.all)
     assert.equal((await h.run(...P, "open", s.url + "/form")).code, 0)
     assert.match((await h.run(...P, "eval", "document.cookie")).out, /kept=yes/)
   } finally {
@@ -323,8 +324,10 @@ test("an idle fresh session is parked, and its next command finds it as it was",
     // Cookies, both storages and the refs come back, and one line says so.
     const back = await h.run(...S, "eval", "[localStorage.x, sessionStorage.y, document.cookie].join()")
     assert.equal(back.out.trim().split("\n").at(-1), '"1,2,c=3"', back.all)
+    assert.doesNotMatch(back.out, /Reopened/, "the notice is on stderr, so stdout is the value alone")
+    assert.equal(back.out.trim(), '"1,2,c=3"', back.all)
     assert.match(
-      back.out,
+      back.err,
       /^↻ Reopened at .*\/form: this session sat idle \d+ min.* Its 1 cookie came back, so a sign-in it had holds\.\n/,
       back.all,
     )

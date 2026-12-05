@@ -9,7 +9,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `eval --main` runs in the page's own world, where its scripts' globals are. Engines like patchright run `eval` apart from them.
 - `screenshot --widths 1440,390` takes one picture at each width (`path-1440.png`, …), then puts the view back. A width may name its height (`390x844`).
 - `open` and `screenshot` say the page's HTTP status and first heading, and print a ⚠ line when it looks like an error or not-found page.
-- An idle session on the fresh browser is parked after 2 minutes (`parkMinutes`): its tabs close, and its next command reopens them with cookies, storage, scroll and refs, and says so in one line.
+- An idle session on the fresh browser is parked after 2 minutes (`parkMinutes`): its tabs close, and its next command reopens them with cookies, storage, scroll and refs, and says so in one line on stderr, with whether its sign-in held. What `eval` and `get` meet on the way goes to stderr too, so a script can parse their stdout.
 
 ### Changed
 
