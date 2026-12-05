@@ -328,7 +328,7 @@ test("an idle fresh session is parked, and its next command finds it as it was",
     assert.equal(back.out.trim(), '"1,2,c=3"', back.all)
     assert.match(
       back.err,
-      /^↻ Reopened at .*\/form: this session sat idle \d+ min.* Its 1 cookie came back, so a sign-in it had holds\.\n/,
+      /^↻ Reopened at .*\/form: this session sat idle \d+ s,.* Its 1 cookie came back, so a sign-in it had holds\.\n/,
       back.all,
     )
     assert.doesNotMatch(back.all, /reads differently/)
