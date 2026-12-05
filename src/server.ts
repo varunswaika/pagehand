@@ -238,10 +238,13 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     const waiting = more.find((l) => l.includes("waiting for"))
     if (/crashed/i.test(first))
       return say("crashed", {}, "The tab crashed, most likely for want of memory. The next command opens a fresh one.")
+    // A wait for an element says what kept it: nothing matched, or the element was disabled, hidden or covered.
+    const kept =
+      /^\s*- waiting for locator\(/.test(waiting || "") && /Timeout \d+ms exceeded/.test(first) && stuckOn(more)
     const out = (
       first +
       (waiting ? " It was " + waiting.replace(/^[\s-]+/, "") : "") +
-      (waiting && stuckOn(more) ? `, and ${stuckOn(more)}.` : "")
+      (kept ? `, and ${kept}.` : "")
     ).replace(/^\w+\.\w+: /, "")
     return addon.scrub ? addon.scrub(out) : out
   }

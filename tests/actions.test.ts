@@ -150,6 +150,7 @@ test("a click that went in on a busy page says so; one that could not says why",
     await out("click", "#off"),
     /Timeout 10000ms exceeded\. It was waiting for locator\('#off'\)\S*, and it is disabled\./,
   )
+  assert.match(await out("click", "#nowhere"), /and nothing on the page matches it\./)
   assert.match(await out("click", "#under"), /and <div id="cover"> lies over it and takes the click\./)
 })
 
