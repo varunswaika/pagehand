@@ -30,9 +30,7 @@ pagehand screenshot page.png
 pagehand close
 ```
 
-Run `pagehand help` for every command and the exit codes.
-
-A script that drives its own Playwright can still let pagehand own the browser: `pagehand server` starts a headless Chromium with the script's Playwright, prints its endpoint for `chromium.connect()`, and stops it and removes its folder when stdin closes.
+Run `pagehand help` for every command and the exit codes. A script that drives its own Playwright can still let pagehand own the browser: `pagehand server` starts a headless Chromium with the script's Playwright, prints its endpoint for `chromium.connect()`, and stops it and removes its folder when stdin closes.
 
 ## Sign in from your vault
 
