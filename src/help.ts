@@ -13,7 +13,9 @@ Page:    open <url> | back | reload | snapshot [-i] [--diff] [-s <sel>] [--max <
          click <sel>|<x>,<y> | fill <sel> <text> | type <sel> <text> | select <sel> <option> | check|uncheck <sel>
          fill-form '<json>'|--stdin | press <key> | hover <sel> | focus <sel> | upload <sel> <file...>
          scroll [up|down|left|right] [px] | scroll <sel> | wait <ms|sel> | eval [--main] <js|--stdin>
-         screenshot [sel] [path.png] [--full] [--annotate] | download <sel> [path]
+         screenshot [sel] [path.png] [--full] [--annotate] [--widths 1440,390]   waits for the page to be still, then
+           says its title, HTTP status and h1, with ⚠ when it looks like an error page. --widths: path-1440.png and so on.
+         download <sel> [path]
 Read:    url | title | get text|value|markdown|links|table [sel] | get attr <sel> <name> | get count <sel>
          get list <rows> '{"name": ".", "link": "a@href"}' [--all] | network [words] | errors | dialog
 Dialogs: answered at once and said: alerts closed, the rest dismissed. dialog accept [text], then the action, accepts.

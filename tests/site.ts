@@ -164,6 +164,22 @@ async function key() {
                  }</script>`,
             ),
           )
+        case "/gone":
+          return send(404, page("Clients", "<h1>We can't find that client</h1>").replace("<h1>Clients</h1>", ""))
+        case "/oops":
+          // An app's error state on a 200, as a single-page app shows one.
+          return send(200, page("Something went wrong", ""))
+        case "/lazy":
+          // A chart that draws a bar every 200 ms for 2 s after load, as a lazy chart does.
+          return send(
+            200,
+            page(
+              "Lazy",
+              `<div id=chart></div><script>let n = 0; const t = setInterval(() => {
+                 chart.insertAdjacentHTML("beforeend", "<div style='height:40px;background:#36c;margin:4px'></div>")
+                 if (++n === 10) { clearInterval(t); chart.dataset.done = "1" } }, 200)</script>`,
+            ),
+          )
         case "/other":
           return send(200, page("Other", "other"))
         case "/file.txt":

@@ -16,7 +16,7 @@ import { nearVerb } from "../src/runlog.ts"
 import { diffLines, isRef, parse, show } from "../src/snapshot.ts"
 import { bare } from "../src/watch.ts"
 import { pick, type Item } from "../src/vault.ts"
-import { warning } from "../src/warn.ts"
+import { broken, warning } from "../src/warn.ts"
 
 test("mask hides long values anywhere, short ones only as a field's value", () => {
   assert.equal(mask('typed "Secret-1" here, Secret-1', ["Secret-1"]), 'typed "••••" here, ••••')
@@ -226,4 +226,15 @@ test("the run log names an add-on's verbs and other names, and classes its wordi
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test("broken names an app's error or not-found state, and leaves a real page alone", () => {
+  assert.equal(broken({ code: 404, title: "Clients", h1: "" }), "HTTP 404")
+  assert.match(broken({ code: 200, title: "Clients", h1: "We can't find that client" }), /heading says/)
+  assert.match(broken({ title: "Something went wrong", h1: "" }), /title says/)
+  assert.match(broken({ title: "App", h1: "Loans not found" }), /heading/)
+  for (const h1 of ["Loans", "Error rates by month", "Find a client", "Clients"])
+    assert.equal(broken({ code: 200, title: "App", h1 }), "", h1)
+  for (const h1 of ["Error", "Error 500", "An error occurred", "Server error", "Page doesn't exist"])
+    assert.notEqual(broken({ title: "App", h1 }), "", h1)
 })

@@ -69,3 +69,15 @@ export async function look(page: Page, status?: { code: number; url: string }): 
 }
 
 export const siteOf = (url: string) => url.replace(/^https?:\/\/(www\.)?/, "").split(/[/?#]/)[0]
+
+/** Words in a title or main heading that mean the app shows its error or not-found state, not the page. */
+export const BROKEN =
+  /not found|\b404\b|can['’]?t (be )?(found|find)|cannot (be )?(found|find)|could ?n['’]?o?t (be )?(found|loaded|load|find)|something went wrong|went wrong|\berror$|\b(an|unexpected|server|internal|application) error\b|\berror (occurred|loading|\d{3})|no access|access denied|forbidden|(does ?n['’]?o?t|does not) exist|unavailable/i
+
+/** Why a page looks like an error state rather than the page asked for, or "". Pure, so it is tested on its own. */
+export function broken(i: { code?: number; title: string; h1: string }): string {
+  if (i.code && i.code >= 400) return `HTTP ${i.code}`
+  if (i.h1 && BROKEN.test(i.h1)) return `its heading says "${i.h1}"`
+  if (i.title && BROKEN.test(i.title)) return `its title says "${i.title}"`
+  return ""
+}
