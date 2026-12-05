@@ -78,4 +78,20 @@ export interface Session extends Pointer {
   inflight?: Promise<void>
   /** A command asked for --debug, so the session keeps its page errors. */
   debug: boolean
+  /** Set while the session is parked: its context is closed to save memory, and this is what reopens it. */
+  parked?: Parked
+}
+
+/** A parked session's tabs, cookies and storage, and what its last look saw, kept in memory only. */
+export interface Parked {
+  tabs: { id: string; url: string; y: number; store: string }[]
+  current?: string
+  state: any
+  refs: Map<string, RefInfo>
+  refTab?: string
+  known: Set<string>
+  seen: string[] | null
+  after: string[] | null
+  nextId: number
+  at: number
 }

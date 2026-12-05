@@ -73,7 +73,7 @@ const day = (d: Date) => d.toLocaleDateString("en-CA")
 /** Every verb the log names: the ones suggested, their other names, and an add-on's own. Any other is "unknown". */
 const named = (verb: string) =>
   VERBS.includes(verb) ||
-  ["navigate", "key", "done", "stop", "restart", "init", "import"].includes(verb) ||
+  ["navigate", "key", "done", "stop", "restart", "park", "init", "import"].includes(verb) ||
   Object.hasOwn(addon.commands || {}, verb)
 
 /** Adds a line for a command that ran. */
@@ -120,7 +120,7 @@ export function stats(days = 7): string {
   for (const f of files)
     for (const l of fs.readFileSync(path.join(RUNS, f), "utf8").split("\n")) {
       const [, prof, , verb, code, ms, cls] = l.split(" ")
-      if (/^(idle-close|stop-|restart)/.test(cls || "")) events.set(cls, (events.get(cls) || 0) + 1)
+      if (/^(idle-close|stop-|restart|park)/.test(cls || "")) events.set(cls, (events.get(cls) || 0) + 1)
       else if (verb) rows.push({ prof, verb, code: Number(code), ms: Number(ms), cls })
     }
   if (!rows.length) return `No commands logged in the last ${days} days.`
