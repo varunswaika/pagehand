@@ -83,6 +83,7 @@ export function start(port: number, logFile: string) {
   let loads = 0
   const archived = new Set<string>()
   let profile = { name: "Sam Lee", city: "Perth" }
+  let zone = "UTC"
   const record = (what: string, data: unknown) =>
     fs.appendFileSync(logFile, JSON.stringify({ at: Date.now(), what, data }) + "\n")
   const signedIn = (q: http.IncomingMessage) => /(^|; )sid=ok/.test(q.headers.cookie || "")
@@ -110,6 +111,7 @@ export function start(port: number, logFile: string) {
           else if (type.includes("multipart")) data = { size: raw.length, body: raw.toString("latin1").slice(0, 2000) }
           if (u.pathname === "/archive") archived.add(data.task)
           if (u.pathname === "/profile") profile = { name: String(data.name), city: String(data.city) }
+          if (u.pathname === "/settings") zone = String(data.tz)
           if (u.pathname === "/login" || u.pathname === "/app/login") {
             const ok = data.email === USER && data.password === PASSWORD
             record(u.pathname, { ok })
@@ -170,11 +172,11 @@ export function start(port: number, logFile: string) {
             page(
               "Settings",
               `<h1>Settings</h1><p>Time zone</p>
-            <div id=tz role=combobox tabindex=0 aria-expanded=false aria-controls=opts aria-label="Time zone">UTC</div>
+            <div id=tz role=combobox tabindex=0 aria-expanded=false aria-controls=opts aria-label="Time zone">${zone}</div>
             <ul id=opts role=listbox hidden>${["UTC", "Australia/Perth", "Australia/Sydney", "Europe/Berlin", "America/Chicago"].map((z) => `<li role=option>${z}</li>`).join("")}</ul>
             <button id=save>Save settings</button><p id=msg></p>
             <script>tz.onclick = () => { opts.hidden = !opts.hidden; tz.setAttribute('aria-expanded', !opts.hidden) };
-            for (const o of opts.children) o.onclick = () => { tz.textContent = o.textContent; opts.hidden = true };
+            for (const o of opts.children) o.onclick = () => { tz.textContent = o.textContent; opts.hidden = true; tz.setAttribute('aria-expanded', false) };
             save.onclick = async () => { await fetch('/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tz: tz.textContent }) }); msg.textContent = 'Saved.' }</script>`,
             ),
           )
@@ -295,7 +297,7 @@ export function start(port: number, logFile: string) {
               `<h1>Profile</h1><div id=form></div><p id=msg></p>
             <script>const s = ${json(profile)};
             function draw() { form.innerHTML = '<label>Display name <input id=name></label><br><label>City <input id=city></label><br><button id=save>Save profile</button>';
-              name.value = s.name; city.value = s.city; for (const k of ['name', 'city']) document.getElementById(k).onchange = e => { s[k] = e.target.value; draw() };
+              document.getElementById('name').value = s.name; document.getElementById('city').value = s.city; for (const k of ['name', 'city']) document.getElementById(k).onchange = e => { s[k] = e.target.value; draw() };
               save.onclick = async () => { await fetch('/profile', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(s) }); msg.textContent = 'Saved.' } }
             draw()</script>`,
             ),
