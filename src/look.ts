@@ -309,8 +309,10 @@ export async function shoot(take: (timeout: number) => Promise<unknown>): Promis
   return " (the page's fonts had not loaded in 15 s, so it was taken without them)"
 }
 
-/** Why an action's wait ran out, from Playwright's call log: the last thing it said of the element. */
+/** Why an action's wait ran out, from Playwright's call log: the last thing it said of the element, or that it found
+ * none. */
 export function stuckOn(log: string[]): string {
+  if (!log.some((l) => /locator resolved to/.test(l))) return "nothing on the page matches it"
   for (const l of [...log].reverse()) {
     const not = l.match(/element is not (visible|enabled|stable|editable)/)
     if (not)
