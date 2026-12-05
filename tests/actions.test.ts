@@ -162,3 +162,9 @@ test("a screenshot does not wait forever for a web font", async () => {
   )
   assert.ok(fs.statSync(shot).size > 0)
 })
+
+test("eval --main sees the page's globals, and a missing one points to it", async () => {
+  await h.run("open", s.url + "/stuck")
+  assert.equal((await out("eval", "--main", "EDITOR.ready")).trim(), "true")
+  assert.match(await out("eval", "NOPE.x"), /NOPE is not defined\. If the page's own scripts define it, eval --main/)
+})

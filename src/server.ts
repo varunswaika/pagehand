@@ -1049,8 +1049,22 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
               new Error(`The page moved to ${p.url()} while the eval was waiting, so its answer is lost.`),
             )
         })
+        // Some engines (patchright) run evaluate in a world of its own by default, where the page's DOM is seen but
+        // its scripts' globals are not. eval --main runs it among the page's scripts. Playwright's own always does.
+        const main = rest[0] === "--main",
+          js = (main ? rest.slice(1) : rest).join(" ")
+        const apart = /isolatedContext/.test(String(p.evaluate))
+        const ran = main && apart ? (p as any).evaluate(js, undefined, undefined, false) : p.evaluate(js)
         p.on("framenavigated", moved!)
-        const r = await Promise.race([p.evaluate(rest.join(" ")), left]).finally(() => p.off("framenavigated", moved!))
+        const r = await Promise.race([ran, left])
+          .catch((e) => {
+            if (main || !/is not defined/.test(String(e?.message))) throw e
+            throw new Error(
+              String(e.message).split("\n")[0] +
+                `. If the page's own scripts define it, eval --main runs among them: ${NAME()} eval --main <js>`,
+            )
+          })
+          .finally(() => p.off("framenavigated", moved!))
         return r === undefined ? "undefined" : JSON.stringify(r)
       }
       case "screenshot": {
