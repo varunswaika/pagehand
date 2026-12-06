@@ -4,12 +4,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
 ### Added
 
 - `eval --main` runs in the page's own world, where its scripts' globals are. Engines like patchright run `eval` apart from them.
 - `screenshot --widths 1440,390` takes one picture at each width (`path-1440.png`, …), then puts the view back. A width may name its height (`390x844`).
 - `open` and `screenshot` say the page's HTTP status and first heading, and print a ⚠ line when it looks like an error or not-found page.
-- An idle session on the fresh browser is parked after 2 minutes (`parkMinutes`): its tabs close, and its next command reopens them with cookies, storage, scroll and refs, and says so in one line on stderr, with whether its sign-in held. What `eval` and `get` meet on the way goes to stderr too, so a script can parse their stdout.
+- An idle session on the fresh browser is parked after 1 minute (`parkMinutes`), a session on a blank page too: its tabs close, and its next command reopens them with cookies, storage, scroll and refs, and says so in one line on stderr, with whether its sign-in held. What `eval` and `get` meet on the way goes to stderr too, so a script can parse their stdout.
+- The fresh browser blocks ads, trackers, pings, video and audio (`blockAds`), except on captcha and sign-in hosts. `--ads` loads them for a session. A heavy news page uses about half the memory and opens up to three times faster.
+- The fresh browser stops while every session is parked (`nap`), and starts again for the next command. Parked sessions keep their cookies and storage across an idle stop.
 
 ### Changed
 
@@ -29,6 +33,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- The first screenshot after a park waits up to 2 s for the reopened page to paint, so it is not blank.
 - A click whose page stays busy afterwards (an upload, a slow page) answers ✓ and says it went in, instead of a timeout.
 - A click or read that times out says why: nothing matches, or the element is disabled, hidden, moving or covered.
 - A command dropped at its deadline no longer goes on acting on the page: it stops before its next step (a key, a click, a scroll, a field), and the next command waits up to 5 s for it to end.

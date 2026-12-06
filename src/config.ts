@@ -23,7 +23,6 @@ export interface Config {
   blockAds: boolean
   /** The fresh browser stops while every session is parked, and starts again for the next command. */
   nap: boolean
-  /** A few seconds after a fresh-browser session's command its pages give back script memory they are done with. */
   /** How many sessions the fresh browser holds open at once. Parked sessions don't count. */
   sessions: number
   /** One session drives a profile at a time, and the rest wait in line. Off: each session on a profile has its own window. */
