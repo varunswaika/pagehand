@@ -3,6 +3,7 @@
 // optional; with none, pagehand runs as itself.
 import type { Browser, Page } from "playwright"
 import type { Config } from "./config.ts"
+import type { Hand } from "./human.ts"
 import type { Reply, Request } from "./server.ts"
 import type { Session } from "./session.ts"
 
@@ -61,6 +62,8 @@ export interface Addon {
   engine?(): Promise<{ chromium: any }>
   /** Starts the browser for a server, in place of Playwright's launch. pagehand's memory watch is then off. */
   backend?(kit: Kit, engine: { chromium: any }): Backend
+  /** The add-on's own mouse, wheel and keys for --human, each in place of pagehand's of that name (human.ts). */
+  human?: Partial<Hand>
   /** The options for each new context on the shared profile, over pagehand's own. */
   contextOptions?(kit: Kit, s: Session): Record<string, unknown>
   /** pagehand's own check for a site's warning (exit 5) is off: the add-on checks pages itself. */

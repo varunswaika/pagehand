@@ -2,6 +2,7 @@
 // page scrolls to it by the wheel, a beat passes before a click, keys go one at a time at an uneven pace, and a page
 // that loads is looked at for a moment. Without --human, commands run at full speed.
 import type { Locator, Page } from "playwright"
+import { addon } from "./addon.ts"
 
 export const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 export const rnd = (a: number, b: number) => a + Math.random() * (b - a)
@@ -26,11 +27,27 @@ export function going(turn: Turn | undefined) {
 /** A mouse path of your own to a thing `width` wide, in place of the slight curve; it returns where the mouse ends. */
 export type Path = (p: Page, from: Point, to: Point, width: number) => Promise<Point>
 
+/** The mouse, wheel and keys that every command moves by. An add-on can give its own for any of them (its `human`
+ * field): that one then runs in place of the one below, here and wherever the others call it. An add-on's own must not
+ * call the one below of the same name. */
+export interface Hand {
+  glide(s: Pointer, p: Page, x: number, y: number): Promise<void>
+  haul(s: Pointer, p: Page, a: Point, b: Point): Promise<void>
+  settle(s: Pointer, p: Page): Promise<void>
+  wheel(s: Pointer, p: Page, dx: number, dy: number): Promise<void>
+  reach(s: Pointer, el: Locator, path?: Path): Promise<Point | null>
+  press(s: Pointer, el: Locator, t: { timeout: number }, path?: Path): Promise<void>
+  pressAt(s: Pointer, p: Page, x: number, y: number): Promise<void>
+  keys(s: Pointer, el: Locator, text: string, clear: boolean, t: { timeout: number }): Promise<void>
+}
+
 async function view(p: Page) {
   return p.viewportSize() || p.evaluate(() => ({ width: innerWidth, height: innerHeight }))
 }
 
-export async function glide(s: Pointer, p: Page, x: number, y: number) {
+export async function glide(s: Pointer, p: Page, x: number, y: number): Promise<void> {
+  const mine = addon.human?.glide
+  if (mine) return mine(s, p, x, y)
   const from = s.mouse || { x: rnd(200, 600), y: rnd(150, 400) }
   const mid = { x: (from.x + x) / 2 + rnd(-60, 60), y: (from.y + y) / 2 + rnd(-40, 40) }
   const steps = Math.max(6, Math.min(30, Math.round(Math.hypot(x - from.x, y - from.y) / 30)))
@@ -40,7 +57,9 @@ export async function glide(s: Pointer, p: Page, x: number, y: number) {
 }
 
 /** A hand's drag: to the start, press, out on an ease-out with a pixel of shake, and let go. */
-export async function haul(s: Pointer, p: Page, a: Point, b: Point) {
+export async function haul(s: Pointer, p: Page, a: Point, b: Point): Promise<void> {
+  const mine = addon.human?.haul
+  if (mine) return mine(s, p, a, b)
   const turn = s.turn
   await glide(s, p, a.x, a.y)
   await pause(rnd(150, 400))
@@ -59,13 +78,17 @@ export async function haul(s: Pointer, p: Page, a: Point, b: Point) {
 }
 
 /** A moment's look after a page loads. */
-export async function settle(s: Pointer, p: Page) {
+export async function settle(s: Pointer, p: Page): Promise<void> {
+  const mine = addon.human?.settle
+  if (mine) return mine(s, p)
   const v = await view(p)
   await pause(rnd(1200, 3500))
   await glide(s, p, rnd(v.width * 0.3, v.width * 0.7), rnd(v.height * 0.3, v.height * 0.7)).catch(() => {})
 }
 
-export async function wheel(s: Pointer, p: Page, dx: number, dy: number) {
+export async function wheel(s: Pointer, p: Page, dx: number, dy: number): Promise<void> {
+  const mine = addon.human?.wheel
+  if (mine) return mine(s, p, dx, dy)
   const v = await view(p)
   if (!s.mouse) await glide(s, p, v.width / 2, v.height / 2)
   const turn = s.turn
@@ -81,7 +104,9 @@ export async function wheel(s: Pointer, p: Page, dx: number, dy: number) {
 
 /** Scrolls a thing into the middle of the view and moves the mouse onto it, by `path` if given. Returns where on it the
  * mouse is. */
-export async function reach(s: Pointer, el: Locator, path?: Path) {
+export async function reach(s: Pointer, el: Locator, path?: Path): Promise<Point | null> {
+  const mine = addon.human?.reach
+  if (mine) return mine(s, el, path)
   const p = el.page(),
     turn = s.turn
   await el.waitFor({ state: "visible", timeout: 10000 })
@@ -107,7 +132,9 @@ export async function reach(s: Pointer, el: Locator, path?: Path) {
   return at
 }
 
-export async function press(s: Pointer, el: Locator, t: { timeout: number }, path?: Path) {
+export async function press(s: Pointer, el: Locator, t: { timeout: number }, path?: Path): Promise<void> {
+  const mine = addon.human?.press
+  if (mine) return mine(s, el, t, path)
   const turn = s.turn
   const at = await reach(s, el, path)
   await pause(rnd(60, 220))
@@ -115,8 +142,25 @@ export async function press(s: Pointer, el: Locator, t: { timeout: number }, pat
   await el.click({ ...t, delay: rnd(40, 120), ...(at ? { position: at } : {}) })
 }
 
+/** A click at a point in the view: the mouse goes there, a beat passes, and it clicks. */
+export async function pressAt(s: Pointer, p: Page, x: number, y: number): Promise<void> {
+  const mine = addon.human?.pressAt
+  if (mine) return mine(s, p, x, y)
+  await glide(s, p, x, y)
+  await pause(rnd(60, 220))
+  await p.mouse.click(x, y, { delay: rnd(40, 120) })
+}
+
 /** Types text key by key. With clear, the field is emptied first. */
-export async function keys(s: Pointer, el: Locator, text: string, clear: boolean, t: { timeout: number }) {
+export async function keys(
+  s: Pointer,
+  el: Locator,
+  text: string,
+  clear: boolean,
+  t: { timeout: number },
+): Promise<void> {
+  const mine = addon.human?.keys
+  if (mine) return mine(s, el, text, clear, t)
   const p = el.page(),
     turn = s.turn
   // A date, colour or file field takes no keys, so it is set directly.

@@ -11,7 +11,7 @@ import { addon, NAME, say, type Backend, type Kit } from "./addon.ts"
 import { annotate } from "./annotate.ts"
 import { loadConfig, lockOf, noteOf, profileDir, RUN, shared as sharedName, socketOf, type Config } from "./config.ts"
 import { choose, fillForm } from "./forms.ts"
-import { glide, keys, pause, press, reach, rnd, settle, wheel, type Turn } from "./human.ts"
+import { keys, pause, press, pressAt, reach, rnd, settle, wheel, type Turn } from "./human.ts"
 import {
   docOf,
   find,
@@ -1264,12 +1264,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         const xy = rest.join(",").match(/^(\d+(?:\.\d+)?),+(\d+(?:\.\d+)?)$/)
         if (xy && rest.length <= 2) {
           const [x, y] = [Number(xy[1]), Number(xy[2])]
-          return receipt(s, p, `clicked at ${x},${y}`, async () => {
-            if (!s.human) return p.mouse.click(x, y)
-            await glide(s, p, x, y)
-            await pause(rnd(60, 220))
-            await p.mouse.click(x, y, { delay: rnd(40, 120) })
-          })
+          return receipt(s, p, `clicked at ${x},${y}`, () => (s.human ? pressAt(s, p, x, y) : p.mouse.click(x, y)))
         }
         await commit(s, p, rest[0], true)
         const l = await find(s, p, rest[0])

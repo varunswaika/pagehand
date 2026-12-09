@@ -7,7 +7,7 @@ import { test } from "node:test"
 import { slug } from "../src/client.ts"
 import { near } from "../src/config.ts"
 import { secrets } from "../src/look.ts"
-import { haul, press } from "../src/human.ts"
+import { haul, press, pressAt } from "../src/human.ts"
 import { hide, mask } from "../src/mask.ts"
 import { rawId } from "../src/passkey.ts"
 import { takeLock } from "../src/server.ts"
@@ -187,6 +187,38 @@ test("press goes by a path of your own when given one", async () => {
   assert.deepEqual(went, [{ from: { x: 5, y: 5 }, width: 50 }])
   assert.deepEqual(did, ["click"])
   assert.ok(s.mouse.x > 100 && s.mouse.x < 150 && s.mouse.y > 300 && s.mouse.y < 320, JSON.stringify(s.mouse))
+})
+
+test("an add-on's own mouse moves take the place of pagehand's, wherever a command moves the mouse", async () => {
+  const { use } = await import("../src/addon.ts")
+  const { did, page, el } = fakePage()
+  const went: string[] = []
+  use({
+    human: {
+      glide: async (s, _p, x, y) => {
+        went.push(`glide ${Math.round(x)},${Math.round(y)}`)
+        s.mouse = { x, y }
+      },
+    },
+  })
+  try {
+    const s: { mouse?: { x: number; y: number } } = { mouse: { x: 5, y: 5 } }
+    await press(s, el as never, { timeout: 1000 })
+    assert.equal(went.length, 1, "press reaches the thing by the add-on's glide")
+    assert.deepEqual(did, ["click"], "and pagehand's own glide moved nothing")
+    assert.ok(s.mouse!.x > 100 && s.mouse!.x < 150, JSON.stringify(s.mouse))
+    use({ human: { pressAt: async (_s, _p, x, y) => void went.push(`pressAt ${x},${y}`) } })
+    await pressAt(s, page as never, 40, 50)
+    assert.equal(went.at(-1), "pressAt 40,50")
+    assert.deepEqual(did, ["click"])
+  } finally {
+    use({ human: undefined })
+  }
+  // With no add-on, pagehand's own run again.
+  const s: { mouse?: { x: number; y: number } } = { mouse: { x: 5, y: 5 } }
+  await pressAt(s, { ...page, mouse: { ...page.mouse, click: async () => void did.push("click at") } } as never, 40, 50)
+  assert.equal(did.at(-1), "click at")
+  assert.ok(did.includes("move 40,50"), did.join(" "))
 })
 
 test("the run log names an add-on's verbs and other names, and classes its wording", () => {
