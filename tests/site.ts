@@ -90,6 +90,7 @@ async function key() {
     `<form method=post action="${action}"><label>Username <input name=username autocomplete=username></label>
      <label>Password <input type=password name=password autocomplete=current-password></label><button>Sign in</button></form>`
 
+  const loads: Record<string, number> = {}
   const server = http.createServer((q, r) => {
     const url = new URL(q.url || "/", "http://localhost")
     const send = (code: number, html: string, head: Record<string, string> = {}) => {
@@ -133,6 +134,25 @@ async function key() {
         // A button whose page stays busy after the click, one that is disabled, one under a cover, and a global of
         // the page's own; and a web font that never loads.
         // A button that shows itself 6 s after the page loads, and counts its clicks.
+        // Fast the first time, and ?ms slow each time after: a page that is slow to come back.
+        case "/again": {
+          const n = (loads[url.search] = (loads[url.search] || 0) + 1)
+          return setTimeout(
+            () => send(200, page("Again", `<p id=n>load ${n}</p>`)),
+            n > 1 ? Number(url.searchParams.get("ms")) : 0,
+          )
+        }
+        // Boxes named from outside: a label beside its box, one around it, and a role that says nothing yet.
+        case "/labels":
+          return send(
+            200,
+            page(
+              "Labels",
+              `<input type=checkbox id=a><label for=a id=la>Alpha</label>
+               <label id=lb>Beta <input type=checkbox id=b></label>
+               <span role=checkbox id=rc tabindex=0 onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked') !== 'true')">Gamma</span>`,
+            ),
+          )
         case "/late":
           return send(
             200,

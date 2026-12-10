@@ -67,11 +67,6 @@ test("a hook that never answers ends at the deadline, and the next command runs"
     assert.equal(fill.code, 1, fill.all)
     assert.match(fill.err, /✗ Not run: the check before the command gave no answer in 3 seconds/)
     assert.equal((await h.run("eval", "document.getElementById('name').value")).out.trim(), '""')
-    // On the answer as it leaves: the answer goes without it.
-    hooks(h, { on: "title", answered: "hang" })
-    const title = await timed(h, "title")
-    assert.equal(title.out.trim(), "Form", title.all)
-    assert.ok(title.ms < 5000, `took ${title.ms} ms`)
     // A hook with real work asks for more time and gets it.
     hooks(h, { on: "click", after: 4500, more: 10000 })
     const long = await timed(h, "click", "text=Greet")
@@ -82,6 +77,40 @@ test("a hook that never answers ends at the deadline, and the next command runs"
       fs.readFileSync(path.join(h.dir, "run", "fresh.log"), "utf8"),
       /no answer from the add-on's check after it/,
     )
+  } finally {
+    await h.end()
+  }
+})
+
+test("an add-on's last look at an answer has its own time, more when it asks, and never runs beside the next command", async () => {
+  const h = home({ deadlineSeconds: 3, waitSeconds: 4 })
+  try {
+    await serve(h)
+    assert.equal((await h.run("open", s.url + "/form")).code, 0)
+    // With real work it asks for more time and gets it.
+    hooks(h, { on: "title", answered: 4500, moreLast: 10000 })
+    const long = await timed(h, "title")
+    assert.equal(long.out.trim(), "Form", long.all)
+    assert.ok(long.ms > 4500 && long.ms < 9000, `took ${long.ms} ms`)
+    const logged = () => fs.readFileSync(path.join(h.dir, "run", "fresh.log"), "utf8")
+    assert.doesNotMatch(logged(), /last look at the answer gave none/)
+    // One that never answers: the answer goes without it at the deadline.
+    hooks(h, { on: "title", answered: "hang" })
+    const title = await timed(h, "title")
+    assert.equal(title.out.trim(), "Form", title.all)
+    assert.ok(title.ms > 2500 && title.ms < 5000, `took ${title.ms} ms`)
+    assert.match(logged(), /last look at the answer gave none/)
+    // It is still going, so the session's next command waits its waiting time and is not run beside it.
+    const next = await timed(h, "eval", "document.title = 'Ran'")
+    assert.equal(next.code, 3, next.all)
+    assert.match(next.err, /✗ Not run: \S+ earlier command was still running after \d+ s/)
+    assert.ok(next.ms > 3500 && next.ms < 7000, `took ${next.ms} ms`)
+    // Another session is not held, and close ends the held one.
+    hooks(h, {})
+    assert.equal((await h.run("--session", "o", "open", s.url + "/form")).code, 0)
+    assert.match((await h.run("close")).out, /✓ Closed/)
+    assert.equal((await h.run("open", s.url + "/form")).code, 0)
+    assert.equal((await h.run("title")).out.trim(), "Form")
   } finally {
     await h.end()
   }
@@ -142,6 +171,36 @@ test("on a one-driver profile a holder whose hook never answers cannot hold the 
     const b2 = await timed(h, ...B, "open", s.url + "/form")
     assert.equal(b2.code, 0, b2.all)
     assert.ok(b2.ms < 8000, `took ${b2.ms} ms`)
+  } finally {
+    await h.end()
+  }
+})
+
+test("time in line is not taken from the session's own set-up", async () => {
+  const h = home({ idleMinutes: 0.05, waitSeconds: 6 }, { PAGEHAND_SWEEP_MS: "300" })
+  try {
+    hooks(h, { solo: true })
+    await serve(h, "p")
+    const on = (name: string, ...args: string[]) => h.run("--profile", "p", "--session", name, ...args)
+    // b's page takes 4 s to come back once the browser has stopped idle and started again.
+    assert.equal((await on("b", "open", s.url + "/again?ms=4000")).code, 0)
+    const lock = path.join(h.dir, "run", "p.lock")
+    for (const end = Date.now() + 20000; Date.now() < end && fs.existsSync(lock);) await sleep(200)
+    assert.ok(!fs.existsSync(lock), "the browser stopped by itself")
+    const file = path.join(h.dir, "config.json")
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), idleMinutes: 10 }))
+    await serve(h, "p")
+    assert.equal((await on("c", "open", s.url + "/form")).code, 0)
+    // b waits 4 s of its 6 in line, then its tab takes 4 s more.
+    const from = Date.now()
+    const b = on("b", "get", "url")
+    await sleep(4000)
+    assert.match((await on("c", "close")).out, /✓ Closed c/)
+    const r = await b
+    assert.equal(r.code, 0, r.all)
+    assert.match(r.all, /Waited \d+ s for c/)
+    assert.equal(r.out.trim().split("\n").pop(), s.url + "/again?ms=4000")
+    assert.ok(Date.now() - from > 6500, `took ${Date.now() - from} ms`)
   } finally {
     await h.end()
   }

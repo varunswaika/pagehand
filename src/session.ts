@@ -41,6 +41,10 @@ export interface Session extends Pointer {
   until: number
   /** The latest an add-on's kit.more may move until to. */
   cap?: number
+  /** A command has had its turn on it. */
+  used?: boolean
+  /** Its tabs are being reopened: when that is done, and the seconds a command waits for it. */
+  reopen?: { done: Promise<boolean>; secs: number }
   human: boolean
   /** Loads ads and trackers (--ads), where the fresh browser blocks them. */
   /** When a parked session was reopened, until its first picture. */

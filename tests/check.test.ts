@@ -95,3 +95,24 @@ test("a fill after the page took an earlier field away gets its receipt at once"
     await h.end()
   }
 })
+
+test("check and uncheck take a label beside its box or around it, and a role that says nothing yet", async () => {
+  const h = home()
+  try {
+    assert.equal((await h.run("open", s.url + "/labels")).code, 0)
+    const read = async () =>
+      (await h.run("eval", "[a.checked, b.checked, rc.getAttribute('aria-checked')].join()")).out.trim()
+    for (const sel of ["#la", "#lb", "#rc"]) {
+      const r = await h.run("check", sel)
+      assert.equal(r.code, 0, sel + ": " + r.all)
+    }
+    assert.equal(await read(), '"true,true,true"')
+    // Already as asked: left alone.
+    assert.equal((await h.run("check", "#la")).code, 0)
+    assert.equal(await read(), '"true,true,true"')
+    for (const sel of ["#la", "#lb", "#rc"]) assert.equal((await h.run("uncheck", sel)).code, 0, sel)
+    assert.equal(await read(), '"false,false,false"')
+  } finally {
+    await h.end()
+  }
+})

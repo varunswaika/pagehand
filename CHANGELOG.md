@@ -12,10 +12,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
-- A command has one deadline for its whole turn: an add-on's `before`, `after` and `failed` hooks and the masking of the answer count too. A `before` that gives no answer ends the command unrun with exit 1; an `after` that gives none is dropped, and the command's answer goes with a line that says so. `answered` has the deadline's length of its own.
-- The wait in line, the wait for a seat and the wait behind the session's own earlier command share one `waitSeconds`. A command still waiting then exits 3 and does not run later. One whose client has gone does not run either.
+- A command has one deadline for its whole turn: an add-on's `before`, `after` and `failed` hooks and the masking of the answer count too. A `before` that gives no answer ends the command unrun with exit 1; an `after` that gives none is dropped, and the command's answer goes with a line that says so. `answered` has the deadline again, and more when it asks with `kit.more`; cut short, the answer goes without it, and the session's next command waits for it to end rather than run beside it.
+- The wait in line and the wait for a seat share one `waitSeconds`. The wait for the session's own set-up and earlier command has a `waitSeconds` of its own. A command still waiting then exits 3 and does not run later. One whose client has gone does not run either. A new session whose set-up outlasts that wait is closed when the set-up ends, so it holds no profile.
 - `open` waits for what the page fetches and draws as it loads, 3 s at most, and the settle after an action also waits for a request the page starts a moment later. So a fixed `wait` after `open` or `click` is rarely needed.
-- `check` and `uncheck` set custom checkboxes: a `role=checkbox`, one with something drawn over it, and a hidden input, by its label. A click that went in and changed nothing says so. One that is no checkbox says so at once.
+- `check` and `uncheck` set custom checkboxes: a `role=checkbox`, one with something drawn over it, and a hidden input, by its label. A label is taken for the box it names. A click that went in and changed nothing says so. One that is no checkbox says so at once.
 - Sign-in waits for the page to be at rest between its steps, in place of pauses of 0.8 to 2.5 s.
 - The server writes a space to a waiting client every 5 s. A client that has seen one and then hears nothing for 90 s gives up with exit 1, and stops nothing.
 - A command that reaches a server as it stops is not run: the client starts the next server and asks it.
@@ -26,6 +26,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `fill`, `type` and `select` took 8 s on a page that had taken away a field filled earlier: the receipt waited for the missing field. Now only fields still on the page are looked at.
 - A receipt reads the field back before it reads the page, and gives the page 4 s, so a slow page still gets "reads …". A page read that ends after its time is not kept.
 - A parked session's cookies and storage outlast any number of idle stops, not one.
+- A parked session whose tabs take too long to reopen has them reopened once: the next command waits for the same reopening, and none runs beside it.
 
 ## [0.3.0] - 2026-12-10
 

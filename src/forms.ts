@@ -53,8 +53,12 @@ export async function tick(s: Session, p: Page, l: Locator, on: boolean, t: T, n
       (e: any) => {
         const box = (x: any) => x.tagName === "INPUT" && /^(checkbox|radio)$/.test(x.type)
         if (box(e)) return e.checked as boolean
+        // A label reads as the box it names, beside it or inside it.
+        if (e.tagName === "LABEL" && e.control && box(e.control)) return e.control.checked as boolean
         const aria = e.getAttribute("aria-checked")
         if (aria !== null) return aria === "true"
+        // A box by its role that says nothing reads as not checked.
+        if (/^(checkbox|radio|switch|menuitemcheckbox|menuitemradio)$/.test(e.getAttribute("role") || "")) return false
         const inner = e.querySelectorAll("input[type=checkbox], input[type=radio], [aria-checked]")
         if (inner.length !== 1) return null
         return box(inner[0]) ? (inner[0].checked as boolean) : inner[0].getAttribute("aria-checked") === "true"

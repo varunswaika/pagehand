@@ -1,5 +1,5 @@
 // A launcher with an add-on, for the tests: each hook does what hooks.json in PAGEHAND_HOME says, for the verb it names.
-//   { "on": "click", "before": "hang", "after": 5000, "answered": "hang", "more": 10000, "solo": true }
+//   { "on": "click", "before": "hang", "after": 5000, "answered": "hang", "more": 10000, "moreLast": 10000, "solo": true }
 import fs from "node:fs"
 import path from "node:path"
 import { use } from "../src/addon.ts"
@@ -28,6 +28,7 @@ use({
     return { code: 0, out }
   },
   async answered(kit, s, req, r) {
+    if (plan().moreLast && (!plan().on || plan().on === req.args[0])) kit.more(s, plan().moreLast)
     await act(plan().answered, req.args[0])
     return r
   },

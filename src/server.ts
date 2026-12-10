@@ -111,7 +111,8 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     NAP = fresh && config.nap ? 1 : 0,
     WAIT = config.waitSeconds * 1000,
     ABANDON = config.abandonMinutes * 60000,
-    BEAT = ms("PAGEHAND_BEAT_MS", 5000)
+    BEAT = ms("PAGEHAND_BEAT_MS", 5000),
+    REOPEN = ms("PAGEHAND_REOPEN_MS", 45000)
   const log = (line: string) => console.error(new Date().toTimeString().slice(0, 8), line)
   // Whose turn ended, and for whom, kept in a file so the holder is told even if the browser stopped in between. And
   // each session's address and view, kept when the browser had to start again, for the session's next command.
@@ -675,6 +676,8 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     const ms = (Number(req.started) || 0) + (Date.now() - arrived)
     return ms > 20 ? ms : 0
   }
+  // What each session was made from, kept in case it never gets to run a command.
+  const starts = new WeakMap<Session, { back?: (typeof resume)[string]; was?: (typeof held)[string] }>()
   // waited: how long the request waited for the browser to start, for the run log.
   async function receive(req: Request, gone: () => boolean, waited = 0): Promise<Reply> {
     const { session: name, args } = req
@@ -691,7 +694,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     if (ending) return { code: 1, out: "✗ The browser was stopping. Run the command again.", again: true }
     log(`${name} ${args[0]}`)
     const began = Date.now() - waited
-    // One waiting time for the line, a seat and the session's own earlier commands together.
+    // One waiting time for the line and a seat together. The session's own set-up and earlier commands have their own.
     const waitEnd = Date.now() + WAIT
     // A refusal still goes in the run log.
     const noted = (r: Reply) => (logRun(name, args[0], began, r), r)
@@ -787,6 +790,8 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       }
     }
     let s = sessions.get(name)
+    // What a session this request makes is to start from.
+    const from = s ? undefined : { back: resume[name], was: held[name] }
     if (!s && solo && released.has(name)) {
       queued += say(
         "released",
@@ -863,6 +868,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         })
     }
     const ses = s
+    if (from) starts.set(ses, from)
     ses.cwd = req.cwd
     ses.human = !!req.human
     // --debug keeps the session's page errors from here on. It stays on until the session closes.
@@ -879,50 +885,119 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       req.show && !show
         ? say("window", { profile }, `\n  (${profile} is open without a window. Run close, then --show.)`)
         : ""
-    // A command waits for the session's earlier ones only as long as it would wait in line. One that gave up, or whose
-    // client has gone, does not run when its turn comes.
+    // A command waits for the session's set-up and its earlier commands only as long as it would wait in line, counted
+    // from here: time spent in line or waiting for a seat is not taken from it. One that gave up, or whose client has
+    // gone, does not run when its turn comes.
     let turn: "waiting" | "running" | "left" = "waiting"
-    const job = ses.queue.then(
-      async (): Promise<Reply | null> => {
-        if (turn === "left" || gone()) {
-          turn = "left"
-          log(`${name} ${args[0]}: not run, its client had left`)
-          return null
-        }
-        turn = "running"
-        if (ses.parked) {
-          // Each tab may take its own load time to reopen, and no longer.
-          const secs = config.deadlineSeconds + 45 * ses.parked.tabs.length
-          const back = unpark(ses, args[0]).then(() => true)
-          if (!(await within(back, secs * 1000, false))) {
-            ses.inflight = back.then(() => {}).catch(() => {})
-            return { code: 1, out: `✗ Not run: the session's tabs did not reopen in ${secs} seconds. Run it again.` }
+    const joined = Date.now()
+    // What the session's next command waits for after this one: an add-on's last look that was cut short.
+    let hold: Promise<unknown> = Promise.resolve()
+    const job = ses.queue
+      .then(
+        async (): Promise<Reply | null> => {
+          if (turn === "left" || gone()) {
+            turn = "left"
+            log(`${name} ${args[0]}: not run, its client had left`)
+            return null
           }
-        }
-        return run(ses, req)
-      },
-      (e) => ({ code: 1, out: "✗ " + why(e) }),
-    )
-    ses.queue = job.catch(() => {})
+          turn = "running"
+          ses.used = true
+          // Tabs are reopened once. A reopen past its time goes on alone, and the next command waits for it again:
+          // nothing runs beside it, so what it sets when it ends (the current tab, the tab numbers) is not undone.
+          if (ses.parked && !ses.reopen) {
+            // Each tab may take its own load time to reopen, and no longer.
+            const secs = Math.round(config.deadlineSeconds + (REOPEN / 1000) * ses.parked.tabs.length)
+            const mine = (ses.reopen = { done: unpark(ses, args[0]).then(() => true), secs })
+            const over = mine.done.then(
+              () => {},
+              () => {},
+            )
+            ses.inflight = over
+            void over.then(() => {
+              if (ses.reopen === mine) ses.reopen = undefined
+              if (ses.inflight === over) ses.inflight = undefined
+            })
+          }
+          if (ses.reopen) {
+            const { done, secs } = ses.reopen
+            if (!(await within(done, secs * 1000, false)))
+              return {
+                code: 1,
+                out: `✗ Not run: the session's tabs did not reopen in ${secs} seconds. Run it again.`,
+              }
+          }
+          return run(ses, req)
+        },
+        (e) => ({ code: 1, out: "✗ " + why(e) }),
+      )
+      .then((r) => (r && addon.answered ? lastLook(ses, req, r, (rest) => (hold = rest)) : r))
+    const tail = (ses.queue = job.catch(() => {}).then(() => hold))
     const WAITED = Symbol("waited")
-    const first = await within<Reply | null | typeof WAITED>(job, Math.max(0, waitEnd - Date.now()), WAITED)
+    const first = await within<Reply | null | typeof WAITED>(job, WAIT, WAITED)
     if (first === WAITED && turn === "waiting") {
       turn = "left"
-      const secs = Math.round((Date.now() - began) / 1000)
+      const secs = Math.round((Date.now() - joined) / 1000)
+      if (ses.used)
+        return noted({
+          code: BUSY,
+          out: `✗ Not run: ${name}'s earlier command was still running after ${secs} s. Try again.`,
+        })
+      // A session that never got to run a command holds nothing: once its set-up ends it is closed, unless a later
+      // command has come for it, and what it was to start from is kept for the next try.
+      void tail.then(async () => {
+        if (ses.queue !== tail || ses.used || sessions.get(name) !== ses) return
+        log(`${name}: closed, as its set-up outlasted its first command's wait`)
+        if (solo && line.length) await blank()
+        await end(ses)
+        const { back, was } = starts.get(ses) || {}
+        if (back && !resume[name]) resume[name] = back
+        if (was && !held[name]) held[name] = was
+      })
       return noted({
         code: BUSY,
-        out: `✗ Not run: ${name}'s earlier command was still running after ${secs} s. Try again.`,
+        out: `✗ Not run: ${name}'s tab was still being set up after ${secs} s. Try again.`,
       })
     }
-    let r = first === WAITED ? await job : first
+    const r = first === WAITED ? await job : first
     if (!r) return { code: BUSY, out: "" }
-    if (addon.answered) {
-      const mine = await within(addon.answered(kit, ses, req, r), config.deadlineSeconds * 1000, null)
-      if (mine) r = mine
-      else log(`${name} ${args[0]}: the add-on's last look at the answer gave none in ${config.deadlineSeconds} s`)
-    }
     logRun(name, args[0], began, r, waited)
     return { ...r, out: queued + r.out + shown }
+  }
+
+  // An add-on's last look at an answer has the command's time over again, and more when it asks (kit.more). Cut short,
+  // the answer goes without it, and the session's next command waits for it to end, so the two never run together.
+  async function lastLook(s: Session, req: Request, r: Reply, hold: (rest: Promise<unknown>) => void): Promise<Reply> {
+    let timer: NodeJS.Timeout | undefined
+    s.busy = true
+    s.until = Date.now() + config.deadlineSeconds * 1000
+    s.cap = s.until + MORE
+    try {
+      const work = addon.answered!(kit, s, req, r).then(
+        (mine) => ({ mine }),
+        (e) => (log(`${s.name} ${req.args[0]}: the add-on's last look at the answer failed: ${why(e)}`), { mine: r }),
+      )
+      const late = new Promise<null>((ok) => {
+        const tick = () => {
+          const left = s.until - Date.now()
+          if (left <= 0) ok(null)
+          else timer = setTimeout(tick, left)
+        }
+        tick()
+      })
+      const got = await Promise.race([work, late])
+      if (got) return got.mine || r
+      log(`${s.name} ${req.args[0]}: the add-on's last look at the answer gave none in time`)
+      const rest = Promise.race([work, pause(Math.max(0, (s.cap || 0) - Date.now()))]).then(() => {})
+      s.inflight = rest
+      void rest.then(() => s.inflight === rest && (s.inflight = undefined))
+      hold(rest)
+      return r
+    } finally {
+      clearTimeout(timer)
+      s.busy = false
+      s.until = 0
+      s.last = last = Date.now()
+    }
   }
 
   // On the shared profile a session is a context of its own: its own cookies, storage and tabs. A profile has the one
