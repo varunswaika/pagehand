@@ -184,8 +184,10 @@ export async function send(o: Run): Promise<Reply> {
   for (let tries = 0; tries < 3; tries++) {
     if (!(await listening(sock))) {
       note = readNote(profile)
+      const from = Date.now()
       const failed = await start(profile, o.show)
       if (failed) return { code: 1, out: (note ? note + "\n" : "") + failed }
+      req.started = Date.now() - from
     }
     try {
       const r = await ask(sock, req, 0, SILENCE)

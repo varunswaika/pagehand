@@ -1,6 +1,6 @@
 export const HELP = `pagehand: drive a real browser from the command line, for AI agents and scripts.
 
-Usage: pagehand [--profile <name>] [--session <name>] [--show] [--human] [--vault rbw|bw] <command> [args]
+Usage: pagehand [--profile <name>] [--session <name>] [--show] [--human] [--ads] [--vault rbw|bw] <command> [args]
 
   No --profile is the fresh browser: no sign-ins, no window, and each --session has its own cookies and tabs.
   --profile <name>  a signed-in profile that keeps its cookies. Several sessions drive it at once, each in its own window.
@@ -48,5 +48,9 @@ tab or a new page.
 Exit codes: 0 done, 1 failed, 2 not found, 3 the profile or a seat stayed busy, 5 a site warned (the session then only
 reads), 6 needs a person (a locked vault, an SMS, a push). 0 and 5 and up print to stdout, the rest to stderr.
 A reopened session's ↻ line, and what eval and get met on the way, go to stderr, so their stdout is the answer alone.
+Time: a command ends within 60 s (deadlineSeconds), an add-on's checks included, or is dropped with exit 1. signin,
+passkey, fill-form and get --all have 120 s; screenshot --full 60 s more, and 30 s more a width; wait its own time more.
+A command waits up to 90 s (waitSeconds) for its turn, behind the profile's driver or its own session's earlier
+command, then exits 3 without running.
 Config: $XDG_CONFIG_HOME/pagehand/config.json. See https://github.com/varunswaika/pagehand
 `

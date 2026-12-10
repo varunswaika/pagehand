@@ -282,6 +282,35 @@ test("a turn note is told once, within a day, and only on a one-driver profile",
   }
 })
 
+test("a parked session's state outlasts two idle stops of the browser", async () => {
+  const h = home({ idleMinutes: 0.05 }, { PAGEHAND_PARK_MS: "500", PAGEHAND_SWEEP_MS: "300" })
+  try {
+    assert.equal((await h.run("--session", "a", "open", s.url + "/form")).code, 0)
+    await h.run("--session", "a", "eval", "localStorage.x = 1")
+    assert.ok(await stopped(h, "fresh"), "the browser stopped by itself")
+    // Another session starts the browser again and lets it stop: a has not come back, and its state is kept again.
+    assert.equal((await h.run("--session", "b", "open", s.url + "/actions")).code, 0)
+    assert.ok(await stopped(h, "fresh"), "the browser stopped by itself again")
+    const file = path.join(h.dir, "config.json")
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), idleMinutes: 10 }))
+    const back = await h.run("--session", "a", "eval", "localStorage.x")
+    assert.equal(back.out.trim(), '"1"', back.all)
+    assert.match(back.err, /↻ Reopened at .*\/form/, back.all)
+    // And when the last open session closes the browser, too.
+    assert.equal((await h.run("--session", "a", "eval", "localStorage.x = 2")).code, 0)
+    let parked = false
+    for (const end = Date.now() + 15000; Date.now() < end && !parked; await sleep(300))
+      parked = /b \(parked/.test((await h.run("status")).out) || !/ b /.test((await h.run("status")).out)
+    await h.run("--session", "a", "close")
+    await h.run("--session", "c", "open", s.url + "/form")
+    await h.run("--session", "c", "close")
+    const b = await h.run("--session", "b", "get", "url")
+    assert.match(b.out, /\/actions\s*$/, b.all)
+  } finally {
+    await h.end()
+  }
+})
+
 test("the run log keeps close, the server's own stops and closes, and classes the answers", async () => {
   const h = home({ idleMinutes: 0.05 }, { PAGEHAND_SWEEP_MS: "300" })
   try {
@@ -295,11 +324,13 @@ test("the run log keeps close, the server's own stops and closes, and classes th
       .readdirSync(path.join(h.dir, "runs"))
       .map((f) => fs.readFileSync(path.join(h.dir, "runs", f), "utf8"))
       .join("")
-    assert.match(log, / logged default signin 2 \d+ not-found\n/)
-    assert.match(log, / logged default close 0 \d+ -\n/)
-    assert.match(log, / logged - stop 0 \d+ stop-closed\n/)
-    assert.match(log, / fresh a close 0 \d+ idle-close\n/)
-    assert.match(log, / fresh - stop 0 \d+ stop-idle\n/)
+    assert.match(log, / logged default signin 2 \d+ not-found out=\d+( start=\d+)?( mem=\d+)?\n/)
+    // The command that started a browser says how long that took, and a line says the memory the browser held.
+    assert.match(log, / fresh a open 0 \d+ - out=\d+ start=\d{3,} mem=\d+\n/)
+    assert.match(log, / logged default close 0 \d+ - out=\d+( start=\d+)?( mem=\d+)?\n/)
+    assert.match(log, / logged - stop 0 \d+ stop-closed out=\d+( start=\d+)?( mem=\d+)?\n/)
+    assert.match(log, / fresh a close 0 \d+ idle-close out=\d+( start=\d+)?( mem=\d+)?\n/)
+    assert.match(log, / fresh - stop 0 \d+ stop-idle out=\d+( start=\d+)?( mem=\d+)?\n/)
     const st = (await h.run("stats")).out
     assert.match(st, /Events: .*stop-closed 1/)
     assert.match(st, /Classes: .*not-found 1/)

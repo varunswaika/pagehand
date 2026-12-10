@@ -4,6 +4,7 @@
 import type { Browser, Page } from "playwright"
 import type { Config } from "./config.ts"
 import type { Hand } from "./human.ts"
+import type { Measures } from "./runlog.ts"
 import type { Reply, Request } from "./server.ts"
 import type { Session } from "./session.ts"
 
@@ -92,8 +93,8 @@ export interface Addon {
   commands?: Record<string, (kit: Kit, s: Session, p: Page, rest: string[], req: Request) => Promise<string>>
   /** A running browser's status line. who: the sessions on it. */
   status?(kit: Kit, who: string): string
-  /** Writes the run log's line for a request, in place of pagehand's. */
-  runlog?(kit: Kit, session: string, verb: string, began: number, r: Reply): void
+  /** Writes the run log's line for a request, in place of pagehand's. more: its measures, for note's last argument. */
+  runlog?(kit: Kit, session: string, verb: string, began: number, r: Reply, more: Measures): void
   /** Takes secrets out of an error before it is said. */
   scrub?(text: string): string
   /** Messages by id. Each gets the message's values and pagehand's own text, and returns the text to say. */

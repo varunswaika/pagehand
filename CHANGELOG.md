@@ -4,6 +4,29 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `wait` takes a condition: `wait <sel>`, `wait --text <words>`, `wait --gone <sel>`, `wait --url [part]` and `wait --idle`, each with `--timeout <ms>` (30 s). One that runs out exits 1 and says what did not come.
+- The run log's lines end with measures: `out=` the answer's bytes, `start=` the milliseconds a command waited for the browser to start, `mem=` the MB the browser held. `stats` sums them: each verb's middle answer size, the starts and the memory.
+- An add-on's hook with long work asks for more time with `kit.more(session, ms)`, ten minutes at most. Its `runlog` hook is given the measures.
+
+### Changed
+
+- A command has one deadline for its whole turn: an add-on's `before`, `after` and `failed` hooks and the masking of the answer count too. A `before` that gives no answer ends the command unrun with exit 1; an `after` that gives none is dropped, and the command's answer goes with a line that says so. `answered` has the deadline's length of its own.
+- The wait in line, the wait for a seat and the wait behind the session's own earlier command share one `waitSeconds`. A command still waiting then exits 3 and does not run later. One whose client has gone does not run either.
+- `open` waits for what the page fetches and draws as it loads, 3 s at most, and the settle after an action also waits for a request the page starts a moment later. So a fixed `wait` after `open` or `click` is rarely needed.
+- `check` and `uncheck` set custom checkboxes: a `role=checkbox`, one with something drawn over it, and a hidden input, by its label. A click that went in and changed nothing says so. One that is no checkbox says so at once.
+- Sign-in waits for the page to be at rest between its steps, in place of pauses of 0.8 to 2.5 s.
+- The server writes a space to a waiting client every 5 s. A client that has seen one and then hears nothing for 90 s gives up with exit 1, and stops nothing.
+- A command that reaches a server as it stops is not run: the client starts the next server and asks it.
+- Help lists `--ads` in its usage line, and the time each command has.
+
+### Fixed
+
+- `fill`, `type` and `select` took 8 s on a page that had taken away a field filled earlier: the receipt waited for the missing field. Now only fields still on the page are looked at.
+- A receipt reads the field back before it reads the page, and gives the page 4 s, so a slow page still gets "reads …". A page read that ends after its time is not kept.
+- A parked session's cookies and storage outlast any number of idle stops, not one.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

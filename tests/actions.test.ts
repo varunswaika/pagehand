@@ -149,7 +149,9 @@ test("a frame's ref, the labelled screenshot, a click at a point, and a wrong ve
 
 test("stats sums the run log, which holds no arguments", async () => {
   const r = await h.run("stats")
-  assert.match(r.out, /Verbs \(count, failed, middle time\):/)
+  assert.match(r.out, /Verbs \(count, failed, middle time, middle answer\):/)
+  assert.match(r.out, / {2}fill \d+, \d+ failed, \d+ ms, \d+ bytes/)
+  assert.match(r.out, /Answers: \d+ bytes in \d+ commands\./)
   const logs = fs.readdirSync(path.join(h.dir, "runs"))
   const text = logs.map((f) => fs.readFileSync(path.join(h.dir, "runs", f), "utf8")).join("")
   assert.ok(!text.includes("Pin-Secret-4") && !text.includes("private-words") && !text.includes("#del"), text)

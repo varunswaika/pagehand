@@ -40,6 +40,8 @@ import { bare, listen, network } from "./watch.ts"
 import { block, unblock } from "./block.ts"
 
 export interface Request {
+  /** How long the client waited for the server to start before it sent this, in ms. */
+  started?: number
   session: string
   args: string[]
   cwd: string
@@ -270,8 +272,10 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
           return reply({ code: 1, out: "✗ A request is one line of JSON." })
         }
         // A request that waited on a start that failed is told why here, so the note for the next command goes.
+        const arrived = Date.now()
         started.then(
-          () => receive(req, () => left).then(reply, (e) => reply({ code: 1, out: "✗ " + why(e) })),
+          () =>
+            receive(req, () => left, startup(req, arrived)).then(reply, (e) => reply({ code: 1, out: "✗ " + why(e) })),
           (e) => {
             fs.rmSync(noteOf(tag), { force: true })
             reply({ code: 1, out: "✗ " + why(e) })
@@ -416,8 +420,9 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
 
   // Each session's address and view, for its next command once the browser has started again. Cookies are not kept
   // in the file: a profile has its own on disk, and a fresh session's go with the browser.
+  // What an earlier stop kept for a session that has not come back yet is kept again, so it outlasts any number of stops.
   function keepResume(why: string) {
-    const kept: Record<string, unknown> = {}
+    const kept: Record<string, unknown> = { ...resume }
     for (const s of sessions.values()) {
       const t = s.parked?.tabs.find((x) => x.id === s.parked!.current)
       const url = s.parked ? t?.url || "" : s.current && !s.current.isClosed() ? s.current.url() : ""
@@ -425,7 +430,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       kept[s.name] = { url, view: s.view, media: s.media, inits: s.inits, why, at: Date.now() }
     }
     if (Object.keys(kept).length) fs.writeFileSync(RESUME, JSON.stringify(kept), { mode: 0o600 })
-    const parked: Record<string, unknown> = {}
+    const parked: Record<string, unknown> = { ...held }
     if (fresh)
       for (const s of sessions.values())
         if (s.parked) {
@@ -647,10 +652,31 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   }
 
   // The run log's line for a request, or the add-on's own.
-  const logRun = (name: string, verb: string, began: number, r: Reply) =>
-    addon.runlog ? addon.runlog(kit, name, verb, began, r) : note(profile, name, verb, r.code, began, r.out, r.cls)
+  // The browser's memory is read at most every 15 s, as reading it takes a moment.
+  let memMB = 0,
+    memAt = 0
+  const logRun = (name: string, verb: string, began: number, r: Reply, start = 0) => {
+    if (browser && Date.now() - memAt > 15000) {
+      memAt = Date.now()
+      try {
+        memMB = memory()
+      } catch {
+        /* the log goes without it */
+      }
+    }
+    const more = { ...(start ? { start } : {}), ...(memMB ? { mem: memMB } : {}) }
+    return addon.runlog
+      ? addon.runlog(kit, name, verb, began, r, more)
+      : note(profile, name, verb, r.code, began, r.out, r.cls, more)
+  }
 
-  async function receive(req: Request, gone: () => boolean): Promise<Reply> {
+  // What a request waited for the browser to start: the client's wait for the server, and the server's for Chromium.
+  const startup = (req: Request, arrived: number) => {
+    const ms = (Number(req.started) || 0) + (Date.now() - arrived)
+    return ms > 20 ? ms : 0
+  }
+  // waited: how long the request waited for the browser to start, for the run log.
+  async function receive(req: Request, gone: () => boolean, waited = 0): Promise<Reply> {
     const { session: name, args } = req
     if (args[0] === "status") {
       const who =
@@ -664,9 +690,9 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     // A server that is stopping runs nothing more: the client asks the next one.
     if (ending) return { code: 1, out: "✗ The browser was stopping. Run the command again.", again: true }
     log(`${name} ${args[0]}`)
-    const began = Date.now()
+    const began = Date.now() - waited
     // One waiting time for the line, a seat and the session's own earlier commands together.
-    const waitEnd = began + WAIT
+    const waitEnd = Date.now() + WAIT
     // A refusal still goes in the run log.
     const noted = (r: Reply) => (logRun(name, args[0], began, r), r)
     // With oneDriver, one session drives the profile until it runs close. The rest wait in line.
@@ -729,6 +755,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         return noted({ code: 0, out: `✓ Closed ${name}. Still on ${profile}: ${[...sessions.keys()].join(", ")}` })
       if (line.length) return noted({ code: 0, out: `✓ Closed ${name}. Next on ${profile}: ${line[0]}` })
       noted({ code: 0, out: "" })
+      if (Object.keys(resume).length || Object.keys(held).length) keepResume("idle")
       const told = await stop("closed", true)
       return { code: 0, out: `✓ Closed ${name} and stopped the ${profile} browser` + told, last: true }
     }
@@ -894,7 +921,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       if (mine) r = mine
       else log(`${name} ${args[0]}: the add-on's last look at the answer gave none in ${config.deadlineSeconds} s`)
     }
-    logRun(name, args[0], began, r)
+    logRun(name, args[0], began, r, waited)
     return { ...r, out: queued + r.out + shown }
   }
 
