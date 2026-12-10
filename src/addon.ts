@@ -33,6 +33,8 @@ export interface Kit {
   blank: () => Promise<void>
   /** Ends the server. */
   quit: () => void
+  /** Gives the session's running command ms more before its deadline, for a hook with long work. Ten minutes at most. */
+  more: (s: Session, ms: number) => void
 }
 
 /** Starts, measures and stops a profile's browser in place of Playwright's own launch. */
@@ -78,13 +80,13 @@ export interface Addon {
   admit?(kit: Kit, req: Request, holder: Session | undefined): Reply | void
   /** Called for each tab a session sees, once. */
   tab?(kit: Kit, s: Session, p: Page): void
-  /** Runs before a command, inside its turn. A string goes before its answer. */
+  /** Runs before a command, inside its turn and its deadline. A string goes before its answer. */
   before?(kit: Kit, s: Session, req: Request): Promise<string | void>
-  /** Runs after a command that ran: its answer, and the exit code. */
+  /** Runs after a command that ran, inside its deadline: its answer, and the exit code. */
   after?(kit: Kit, s: Session, req: Request, out: string): Promise<Reply>
   /** Runs after a command that failed (not one past its deadline). A reply replaces pagehand's. */
   failed?(kit: Kit, s: Session, req: Request, e: unknown, said: string): Promise<Reply | void>
-  /** Runs on the answer as it leaves, after secrets are masked. */
+  /** Runs on the answer as it leaves, after secrets are masked. It has the deadline's length to answer. */
   answered?(kit: Kit, s: Session, req: Request, r: Reply): Promise<Reply>
   /** Server commands, by their first word. One that has pagehand's name takes its place. */
   commands?: Record<string, (kit: Kit, s: Session, p: Page, rest: string[], req: Request) => Promise<string>>

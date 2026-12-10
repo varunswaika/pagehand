@@ -39,6 +39,8 @@ export interface Session extends Pointer {
   last: number
   busy: boolean
   until: number
+  /** The latest an add-on's kit.more may move until to. */
+  cap?: number
   human: boolean
   /** Loads ads and trackers (--ads), where the fresh browser blocks them. */
   /** When a parked session was reopened, until its first picture. */

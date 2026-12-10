@@ -22,12 +22,16 @@ import type { Reply, Request } from "./server.ts"
 
 const CLI = fileURLToPath(new URL("./cli" + (import.meta.url.endsWith(".ts") ? ".ts" : ".js"), import.meta.url))
 
-/** Sends one request and waits for its reply. Rejects when no server listens. */
-export function ask(sock: string, req: Request, timeout = 0): Promise<Reply> {
+/**
+ * Sends one request and waits for its reply. Rejects when no server listens. silence: a server that has shown it is
+ * alive (it writes a space every few seconds) and then writes nothing for this long is given up on, with code SILENT.
+ */
+export function ask(sock: string, req: Request, timeout = 0, silence = 0): Promise<Reply> {
   return new Promise((ok, no) => {
     const c = net.connect(sock)
     let data = "",
-      sent = false
+      sent = false,
+      quiet: NodeJS.Timeout | undefined
     // Once the request is sent, a lost connection is not retried: the command may have run.
     const lost = () => Object.assign(new Error("The browser stopped before it answered."), { code: "LOST" })
     if (timeout) c.setTimeout(timeout, () => c.destroy(new Error("timeout")))
@@ -35,8 +39,18 @@ export function ask(sock: string, req: Request, timeout = 0): Promise<Reply> {
       sent = true
       c.write(JSON.stringify(req) + "\n")
     })
-    c.on("data", (d) => (data += d))
+    c.on("data", (d) => {
+      data += d
+      if (!silence) return
+      clearTimeout(quiet)
+      quiet = setTimeout(() => {
+        const secs = Math.round(silence / 1000)
+        no(Object.assign(new Error(`The browser's server gave no sign of life for ${secs} s.`), { code: "SILENT" }))
+        c.destroy()
+      }, silence)
+    })
     c.on("error", (e) => no(sent ? lost() : e))
+    c.on("close", () => clearTimeout(quiet))
     c.on("end", () => {
       try {
         ok(JSON.parse(data))
@@ -56,6 +70,9 @@ const listening = (sock: string) =>
     })
     c.on("error", () => ok(false))
   })
+
+// How long a server that has shown it is alive may then write nothing before its client gives up.
+const SILENCE = Number(process.env.PAGEHAND_SILENCE_MS) || 90000
 
 /** A note the server left for the next command: why it stopped, or why it would not start. */
 function readNote(profile: string): string {
@@ -171,12 +188,20 @@ export async function send(o: Run): Promise<Reply> {
       if (failed) return { code: 1, out: (note ? note + "\n" : "") + failed }
     }
     try {
-      const r = await ask(sock, req)
+      const r = await ask(sock, req, 0, SILENCE)
+      // The server was stopping and ran nothing: once it has gone, the next one is started and asked.
+      if (r.again) {
+        for (const end = Date.now() + 20000; Date.now() < end && (await listening(sock));) await pause(200)
+        continue
+      }
       return note ? { ...r, out: note + "\n" + r.out } : r
     } catch (e: any) {
-      // The browser stopped between the check and the request (idle, say): start it again.
-      if (e.code === "LOST") {
-        const why = readNote(profile)
+      // A reply lost once the request went is not asked for again: the command may have run.
+      if (e.code === "LOST" || e.code === "SILENT") {
+        const why =
+          e.code === "LOST"
+            ? readNote(profile)
+            : `The command may have run: check with snapshot. Its log: ${logOf(profile)}`
         return { code: 1, out: [note, "✗ " + e.message, why].filter(Boolean).join("\n") }
       }
       if (!/ECONNREFUSED|ENOENT/.test(e.code || e.message)) throw e
