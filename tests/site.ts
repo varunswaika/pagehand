@@ -142,6 +142,21 @@ async function key() {
                <script>setTimeout(() => (document.querySelector('#late').style.display = ''), 6000)</script>`,
             ),
           )
+        // A page that fetches what it shows: as it loads, a moment after a click, and long after one.
+        case "/spa":
+        case "/spa/next":
+          return send(
+            200,
+            page(
+              "Spa",
+              `<p id=n>…</p><p id=spin>Saving</p>
+               <button onclick="setTimeout(() => fetch('/data.json').then(r => r.json()).then(d => add('late', 'Loaded ' + d.n)), 250)">Load</button>
+               <button onclick="setTimeout(() => { add('done', 'Saved at last'); spin.remove() }, 2500)">Save</button>
+               <button onclick="setTimeout(() => history.pushState({}, '', '/spa/next'), 2500)">Go</button>
+               <script>const add = (id, text) => { const e = document.createElement('p'); e.id = id; e.textContent = text; document.body.append(e) }
+               fetch('/data.json').then(r => r.json()).then(d => { n.textContent = 'Count ' + d.n })</script>`,
+            ),
+          )
         case "/stuck":
           return send(200, page("Stuck", STUCK))
         case "/font":

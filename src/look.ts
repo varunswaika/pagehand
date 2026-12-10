@@ -310,17 +310,19 @@ function still(p: Page, cap: number) {
 }
 
 /**
- * The settle after an action: 100 ms for a navigation to start, the page's own document and data requests begun since
- * the action, then 150 ms with no change to its elements. Three seconds at most.
+ * The settle after an action or a load: 100 ms for a navigation to start, the page's own document and data requests
+ * begun since, then 150 ms with no change to its elements. A request the page starts in that time (a search box that
+ * waits a moment before it asks) is waited for the same way. Three seconds at most.
  */
 export async function quiet(p: Page, since: number) {
   const end = Date.now() + 3000,
-    left = () => Math.max(1, end - Date.now())
+    left = () => Math.max(1, end - Date.now()),
+    asking = () => [...(flights.get(p)?.values() || [])].some((t) => t >= since)
   await pause(100)
-  while (Date.now() < end && [...(flights.get(p)?.values() || [])].some((t) => t >= since)) await pause(50)
-  for (let i = 0; i < 2 && Date.now() < end; i++) {
+  for (let i = 0; i < 4 && Date.now() < end; i++) {
+    while (Date.now() < end && asking()) await pause(50)
     await p.waitForLoadState("domcontentloaded", { timeout: left() }).catch(() => {})
-    if (await still(p, left()).catch(() => false)) break
+    if ((await still(p, left()).catch(() => false)) && !asking()) break
   }
 }
 

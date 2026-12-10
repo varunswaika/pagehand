@@ -13,7 +13,11 @@ Usage: pagehand [--profile <name>] [--session <name>] [--show] [--human] [--vaul
 Page:    open <url> | back | reload | snapshot [-i] [--diff] [-s <sel>] [--max <chars>]
          click <sel>|<x>,<y> | fill <sel> <text> | type <sel> <text> | select <sel> <option> | check|uncheck <sel>
          fill-form '<json>'|--stdin | press <key> | hover <sel> | focus <sel> | upload <sel> <file...>
-         scroll [up|down|left|right] [px] | scroll <sel> | wait <ms|sel> | eval [--main] <js|--stdin>
+         scroll [up|down|left|right] [px] | scroll <sel> | eval [--main] <js|--stdin>
+         wait <sel> | wait --text <words> | wait --gone <sel> | wait --url [part] | wait --idle | wait <ms>
+           waits for the element or words to show, the element to go, the address to change (or hold part), or the
+           page to go still; --timeout <ms> (30000) and exit 1 when it does not. open, click, fill and select already
+           wait for what the page then loads and draws, 3 s at most, so a wait is for what comes later than that.
          screenshot [sel] [path.png] [--full] [--annotate] [--widths 1440,390]   waits for the page to be still, then
            says its title, HTTP status and h1, with ⚠ when it looks like an error page. --widths: path-1440.png and so on,
            each laid out at that width.

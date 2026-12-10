@@ -742,7 +742,6 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     }
     if (fresh && opening && active() >= config.sessions) {
       log(`${name}: waiting for a seat`)
-      const from = Date.now()
       while (Date.now() < waitEnd && active() >= config.sessions && !gone()) await pause(250)
       if (gone()) return { code: BUSY, out: "" }
       if (active() >= config.sessions) {
@@ -1133,8 +1132,11 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       : (/^(localhost|127\.|\[::1\])/.test(u) ? "http://" : "https://") + u
   async function go(s: Session, p: Page, url: string) {
     if (!url) throw new Error("open <url>")
+    const since = Date.now()
     await p.goto(address(url), { waitUntil: "domcontentloaded", timeout: 30000 })
     await p.waitForLoadState("load", { timeout: 10000 }).catch(() => {})
+    // What the page fetches and draws as it loads is waited for too, 3 s at most, so the next command finds it.
+    await settled(p, since).catch(() => {})
     if (s.human) await settle(s, p)
     return `✓ ${await p.title()}\n  ${p.url()}`
   }
@@ -1153,7 +1155,12 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   // add-on that has real work to do (a captcha to solve) asks for more time with kit.more, up to MORE in all.
   const STUCK = Symbol("stuck")
   const MORE = 600000
-  const waitMs = (a: string[]) => (a[0] === "wait" && Number(a[1])) || 0
+  // The time a wait may take over the deadline: its milliseconds, or its --timeout (30 s).
+  const waitCap = (rest: string[]) => {
+    const i = rest.indexOf("--timeout")
+    return (i >= 0 && Number(rest[i + 1])) || 30000
+  }
+  const waitMs = (a: string[]) => (a[0] !== "wait" ? 0 : /^\d+$/.test(a[1] || "") ? Number(a[1]) : waitCap(a))
   async function run(s: Session, req: Request): Promise<Reply> {
     const a = req.args
     s.busy = true
@@ -1330,6 +1337,67 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     }
   }
 
+  // wait <ms>, or for a condition: <sel> shown, --gone <sel>, --text <words> shown, --url [part], --idle. Each
+  // condition has --timeout <ms> (30 s), and says so when it runs out.
+  async function waitFor(s: Session, p: Page, rest: string[]): Promise<string> {
+    const cap = waitCap(rest)
+    const at = rest.indexOf("--timeout")
+    const words = at < 0 ? rest : [...rest.slice(0, at), ...rest.slice(at + 2)]
+    const [how, ...more] = words
+    const from = Date.now()
+    const took = () => `${((Date.now() - from) / 1000).toFixed(1)} s`
+    const ran = (what: string) => (e: unknown) => {
+      if (!/Timeout \d+ms exceeded/.test(String((e as Error)?.message))) throw e
+      throw new Error(`${what} in ${cap / 1000} s. snapshot shows the page as it is.`)
+    }
+    if (!how)
+      throw new Error("wait <ms> | <sel> | --gone <sel> | --text <words> | --url [part] | --idle, with --timeout <ms>")
+    if (/^\d+$/.test(how)) {
+      await p.waitForTimeout(Number(how))
+      return "✓ Done"
+    }
+    if (how === "--idle") {
+      const moving = await steady(p, cap)
+      if (moving)
+        throw new Error(`The page was not idle in ${cap / 1000} s: ${moving}. snapshot shows the page as it is.`)
+      return `✓ Idle (${took()})`
+    }
+    if (how === "--text") {
+      const text = more.join(" ")
+      if (!text) throw new Error("wait --text <words>")
+      await p
+        .getByText(text)
+        .first()
+        .waitFor({ state: "visible", timeout: cap })
+        .catch(ran(`${JSON.stringify(text)} did not show`))
+      return `✓ ${JSON.stringify(text)} shows (${took()})`
+    }
+    if (how === "--url") {
+      const part = more[0] || "",
+        was = p.url()
+      await p
+        .waitForURL((u) => (part ? u.href.includes(part) : u.href !== was), { timeout: cap, waitUntil: "commit" })
+        .catch(ran(part ? `The address did not come to hold ${JSON.stringify(part)}` : "The address did not change"))
+      return `✓ Now at ${p.url()} (${took()})`
+    }
+    if (how === "--gone") {
+      if (!more[0]) throw new Error("wait --gone <sel>")
+      // A ref the page has already taken away is gone.
+      const l = await find(s, p, more[0]).catch((e) => {
+        if (/ is gone: /.test(String(e?.message))) return null
+        throw e
+      })
+      await l?.waitFor({ state: "hidden", timeout: cap }).catch(ran(`${more[0]} was still there`))
+      return `✓ ${more[0]} is gone (${took()})`
+    }
+    if (how.startsWith("--"))
+      throw new Error(
+        `wait has no ${how}. It has --gone <sel>, --text <words>, --url [part], --idle and --timeout <ms>.`,
+      )
+    await (await find(s, p, how)).waitFor({ timeout: cap }).catch(ran(`${how} did not show`))
+    return `✓ ${how} shows (${took()})`
+  }
+
   async function command(s: Session, req: Request): Promise<string> {
     const [cmd, ...rest] = req.args
     const p = await page(s)
@@ -1485,9 +1553,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         return "✓ Done"
       }
       case "wait":
-        if (/^\d+$/.test(rest[0])) await p.waitForTimeout(Number(rest[0]))
-        else await (await find(s, p, rest[0])).waitFor({ timeout: 30000 })
-        return "✓ Done"
+        return waitFor(s, p, rest)
       case "get":
         return get(s, p, rest, t)
       case "url":
