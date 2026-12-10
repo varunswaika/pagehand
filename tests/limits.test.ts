@@ -282,6 +282,35 @@ test("a turn note is told once, within a day, and only on a one-driver profile",
   }
 })
 
+test("a parked session's state outlasts two idle stops of the browser", async () => {
+  const h = home({ idleMinutes: 0.05 }, { PAGEHAND_PARK_MS: "500", PAGEHAND_SWEEP_MS: "300" })
+  try {
+    assert.equal((await h.run("--session", "a", "open", s.url + "/form")).code, 0)
+    await h.run("--session", "a", "eval", "localStorage.x = 1")
+    assert.ok(await stopped(h, "fresh"), "the browser stopped by itself")
+    // Another session starts the browser again and lets it stop: a has not come back, and its state is kept again.
+    assert.equal((await h.run("--session", "b", "open", s.url + "/actions")).code, 0)
+    assert.ok(await stopped(h, "fresh"), "the browser stopped by itself again")
+    const file = path.join(h.dir, "config.json")
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), idleMinutes: 10 }))
+    const back = await h.run("--session", "a", "eval", "localStorage.x")
+    assert.equal(back.out.trim(), '"1"', back.all)
+    assert.match(back.err, /↻ Reopened at .*\/form/, back.all)
+    // And when the last open session closes the browser, too.
+    assert.equal((await h.run("--session", "a", "eval", "localStorage.x = 2")).code, 0)
+    let parked = false
+    for (const end = Date.now() + 15000; Date.now() < end && !parked; await sleep(300))
+      parked = /b \(parked/.test((await h.run("status")).out) || !/ b /.test((await h.run("status")).out)
+    await h.run("--session", "a", "close")
+    await h.run("--session", "c", "open", s.url + "/form")
+    await h.run("--session", "c", "close")
+    const b = await h.run("--session", "b", "get", "url")
+    assert.match(b.out, /\/actions\s*$/, b.all)
+  } finally {
+    await h.end()
+  }
+})
+
 test("the run log keeps close, the server's own stops and closes, and classes the answers", async () => {
   const h = home({ idleMinutes: 0.05 }, { PAGEHAND_SWEEP_MS: "300" })
   try {
@@ -295,11 +324,13 @@ test("the run log keeps close, the server's own stops and closes, and classes th
       .readdirSync(path.join(h.dir, "runs"))
       .map((f) => fs.readFileSync(path.join(h.dir, "runs", f), "utf8"))
       .join("")
-    assert.match(log, / logged default signin 2 \d+ not-found\n/)
-    assert.match(log, / logged default close 0 \d+ -\n/)
-    assert.match(log, / logged - stop 0 \d+ stop-closed\n/)
-    assert.match(log, / fresh a close 0 \d+ idle-close\n/)
-    assert.match(log, / fresh - stop 0 \d+ stop-idle\n/)
+    assert.match(log, / logged default signin 2 \d+ not-found out=\d+( start=\d+)?( mem=\d+)?\n/)
+    // The command that started a browser says how long that took, and a line says the memory the browser held.
+    assert.match(log, / fresh a open 0 \d+ - out=\d+ start=\d{3,} mem=\d+\n/)
+    assert.match(log, / logged default close 0 \d+ - out=\d+( start=\d+)?( mem=\d+)?\n/)
+    assert.match(log, / logged - stop 0 \d+ stop-closed out=\d+( start=\d+)?( mem=\d+)?\n/)
+    assert.match(log, / fresh a close 0 \d+ idle-close out=\d+( start=\d+)?( mem=\d+)?\n/)
+    assert.match(log, / fresh - stop 0 \d+ stop-idle out=\d+( start=\d+)?( mem=\d+)?\n/)
     const st = (await h.run("stats")).out
     assert.match(st, /Events: .*stop-closed 1/)
     assert.match(st, /Classes: .*not-found 1/)
@@ -340,6 +371,66 @@ function pixel(png: Buffer, x: number, y: number): number[] {
   }
   return [...rows[y].subarray(x * bpp, x * bpp + 3)]
 }
+
+test("tabs that reopen past their time are reopened once, and no command runs beside the reopening", async () => {
+  const h = home(
+    { deadlineSeconds: 2 },
+    { PAGEHAND_PARK_MS: "1500", PAGEHAND_SWEEP_MS: "300", PAGEHAND_REOPEN_MS: "1" },
+  )
+  try {
+    const S = ["--session", "q"]
+    // The page comes back in 7 s, and the reopening has 2.
+    assert.equal((await h.run(...S, "open", s.url + "/again?ms=7000")).code, 0)
+    let parked = false
+    for (const end = Date.now() + 15000; Date.now() < end && !parked; await sleep(300))
+      parked = /q \(parked/.test((await h.run("status")).out)
+    assert.ok(parked, "parked")
+    const from = Date.now()
+    const first = await h.run(...S, "get", "url")
+    assert.equal(first.code, 1, first.all)
+    assert.match(first.err, /✗ Not run: the session's tabs did not reopen in 2 seconds/)
+    // The next command waits for the same reopening, and does not start a tab of its own beside it.
+    const second = await h.run(...S, "get", "url")
+    assert.match(second.err, /✗ Not run: the session's tabs did not reopen in 2 seconds/, second.all)
+    let url = ""
+    for (const end = from + 20000; Date.now() < end && !url; await sleep(500)) {
+      const r = await h.run(...S, "get", "url")
+      if (!r.code) url = r.out.trim()
+    }
+    assert.equal(url, s.url + "/again?ms=7000")
+    // One tab, loaded once since the park, and the tab numbers go on from where they were.
+    assert.match((await h.run(...S, "get", "text", "#n")).out, /load 2/)
+    const tabs = (await h.run(...S, "tab", "list")).out.trim().split("\n")
+    assert.equal(tabs.length, 1, tabs.join(" | "))
+  } finally {
+    await h.end()
+  }
+})
+
+test("a session whose set-up outlasts its first command's wait says so, and holds nothing after", async () => {
+  const h = home({ idleMinutes: 0.05, waitSeconds: 3 }, { PAGEHAND_SWEEP_MS: "300" })
+  try {
+    await h.run("profiles", "add", "keep")
+    const P = ["--profile", "keep", "--session", "b"]
+    // Its page takes 8 s to come back once the browser has stopped idle and started again.
+    assert.equal((await h.run(...P, "open", s.url + "/again?ms=8000")).code, 0)
+    assert.ok(await stopped(h, "keep"), "the browser stopped by itself")
+    const file = path.join(h.dir, "config.json")
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), idleMinutes: 10 }))
+    const r = await h.run(...P, "get", "url")
+    assert.equal(r.code, 3, r.all)
+    assert.match(r.err, /✗ Not run: b's tab was still being set up after 3 s\. Try again\./)
+    assert.doesNotMatch(r.all, /earlier command/)
+    // Once the set-up ends the session is closed, as no command ever ran on it.
+    let held = true
+    for (const end = Date.now() + 15000; Date.now() < end && held; await sleep(400))
+      held = /\bb \(/.test((await h.run("status")).out)
+    assert.ok(!held, (await h.run("status")).out)
+    assert.match(fs.readFileSync(path.join(h.dir, "run", "keep.log"), "utf8"), /b: closed, as its set-up outlasted/)
+  } finally {
+    await h.end()
+  }
+})
 
 test("a screenshot as the first command on a parked tab waits for the restored page to paint", async () => {
   const h = home({}, { PAGEHAND_PARK_MS: "1500", PAGEHAND_SWEEP_MS: "300" })

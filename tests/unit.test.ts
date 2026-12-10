@@ -233,7 +233,15 @@ test("the run log names an add-on's verbs and other names, and classes its wordi
       note("p", "s", "mine", 0, t, "")
       note("p", "s", "nonsense", 1, t, "")
       note("p.remote", "s", "open", 3, t, "✗ 6 sessions are on the work browser, the most it holds")
-      note("p", "s", "click", 0, t, "✓ clicked\\n  → alert hi")`
+      note("p", "s", "click", 0, t, "✓ clicked\\n  → alert hi")
+      note("p", "s", "snapshot", 0, t - 900, "é".repeat(100), "", { start: 850, mem: 312 })
+      const fs = await import("node:fs")
+      const path = await import("node:path")
+      const { RUNS } = await import("./src/config.ts")
+      // A line from before the measures still counts.
+      fs.appendFileSync(path.join(RUNS, fs.readdirSync(RUNS)[0]), "10:00:00 p s snapshot 0 40 -\\n")
+      const { stats } = await import("./src/runlog.ts")
+      console.log(stats(1))`
     const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], {
       env: { ...process.env, PAGEHAND_HOME: dir },
       encoding: "utf8",
@@ -253,8 +261,19 @@ test("the run log names an add-on's verbs and other names, and classes its wordi
         ["p", "unknown", "-"],
         ["p.remote", "open", "full"],
         ["p", "click", "dialog"],
+        ["p", "snapshot", "-"],
+        ["p", "snapshot", "-"],
       ],
     )
+    // Each line says its answer's bytes; one that waited for the browser's start says how long, and the memory held.
+    assert.equal(rows[4].slice(7).join(" "), "out=26")
+    assert.equal(rows[5].slice(7).join(" "), "out=200 start=850 mem=312")
+    assert.ok(Number(rows[5][5]) >= 900)
+    assert.match(r.stdout, /Last 1 days: 7 commands, 2 failed/)
+    assert.match(r.stdout, / {2}snapshot 2, 0 failed, \d+ ms, 200 bytes/)
+    assert.match(r.stdout, /Answers: \d+ bytes in 6 commands\./)
+    assert.match(r.stdout, /Starts: 1 commands waited for the browser, middle 850 ms, most 850 ms\./)
+    assert.match(r.stdout, /Memory: middle 312 MB, most 312 MB\./)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }

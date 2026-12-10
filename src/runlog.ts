@@ -1,5 +1,6 @@
 // The run log: one line a command in RUNS/<date>.log, for pagehand stats. The time, profile, session, verb, exit code,
-// milliseconds and a class of what happened. Never an argument or the page's words. Kept 90 days.
+// milliseconds and a class of what happened, then measures by name: out=<bytes of the answer>, start=<ms the command
+// waited for the browser to start>, mem=<MB the browser held>. Never an argument or the page's words. Kept 90 days.
 import fs from "node:fs"
 import path from "node:path"
 import { addon } from "./addon.ts"
@@ -76,6 +77,12 @@ const named = (verb: string) =>
   ["navigate", "key", "done", "stop", "restart", "park", "init", "import"].includes(verb) ||
   Object.hasOwn(addon.commands || {}, verb)
 
+/** What a line may carry beside the answer's size: the wait for the browser's start, and its memory. */
+export interface Measures {
+  start?: number
+  mem?: number
+}
+
 /** Adds a line for a command that ran. */
 export function note(
   profile: string,
@@ -85,12 +92,17 @@ export function note(
   began: number,
   out: string,
   cls = "",
+  more: Measures = {},
 ) {
   try {
     fs.mkdirSync(RUNS, { recursive: true, mode: 0o700 })
     const now = new Date()
     cls ||= CLASSES.find(([rx]) => rx.test(out))?.[1] || "-"
-    const line = `${now.toTimeString().slice(0, 8)} ${profile} ${session} ${named(verb) ? verb : "unknown"} ${code} ${Date.now() - began} ${cls}\n`
+    const measures =
+      ` out=${Buffer.byteLength(out)}` +
+      (more.start ? ` start=${more.start}` : "") +
+      (more.mem ? ` mem=${more.mem}` : "")
+    const line = `${now.toTimeString().slice(0, 8)} ${profile} ${session} ${named(verb) ? verb : "unknown"} ${code} ${Date.now() - began} ${cls}${measures}\n`
     fs.appendFileSync(path.join(RUNS, day(now) + ".log"), line, { mode: 0o600 })
   } catch {
     /* a log that can't be written never fails a command */
@@ -111,7 +123,8 @@ export function prune() {
 /** pagehand stats [days]: commands, failures, classes, and each verb's count and middle time. */
 export function stats(days = 7): string {
   const from = day(new Date(Date.now() - (days - 1) * 86400000))
-  const rows: { prof: string; verb: string; code: number; ms: number; cls: string }[] = []
+  const rows: { prof: string; verb: string; code: number; ms: number; cls: string; out?: number; mem?: number }[] = []
+  const starts: number[] = []
   const files = fs.existsSync(RUNS)
     ? fs.readdirSync(RUNS).filter((f) => /^\d{4}-\d\d-\d\d\.log$/.test(f) && f.slice(0, 10) >= from)
     : []
@@ -119,9 +132,14 @@ export function stats(days = 7): string {
   const events = new Map<string, number>()
   for (const f of files)
     for (const l of fs.readFileSync(path.join(RUNS, f), "utf8").split("\n")) {
-      const [, prof, , verb, code, ms, cls] = l.split(" ")
+      const [, prof, , verb, code, ms, cls, ...more] = l.split(" ")
+      // Lines from before the measures have none.
+      const m = Object.fromEntries(more.map((x) => x.split("=")).filter((x) => x.length === 2 && x[1] !== ""))
+      const num = (k: string) => (k in m && Number.isFinite(Number(m[k])) ? Number(m[k]) : undefined)
+      if (num("start")) starts.push(num("start")!)
       if (/^(idle-close|stop-|restart|park)/.test(cls || "")) events.set(cls, (events.get(cls) || 0) + 1)
-      else if (verb) rows.push({ prof, verb, code: Number(code), ms: Number(ms), cls })
+      else if (verb)
+        rows.push({ prof, verb, code: Number(code), ms: Number(ms), cls, out: num("out"), mem: num("mem") })
     }
   if (!rows.length) return `No commands logged in the last ${days} days.`
   const bad = rows.filter((r) => r.code)
@@ -129,7 +147,9 @@ export function stats(days = 7): string {
     [...list.reduce((m, r) => m.set(key(r), (m.get(key(r)) || 0) + 1), new Map<string, number>())].sort(
       (a, b) => b[1] - a[1],
     )
-  const mid = (list: typeof rows) => list.map((r) => r.ms).sort((a, b) => a - b)[Math.floor(list.length / 2)]
+  const middle = (ns: number[]) => [...ns].sort((a, b) => a - b)[Math.floor(ns.length / 2)]
+  const mid = (list: typeof rows) => middle(list.map((r) => r.ms))
+  const got = (ns: (number | undefined)[]) => ns.filter((n): n is number => n !== undefined)
   const out = [
     `Last ${days} days: ${rows.length} commands, ${bad.length} failed (${((100 * bad.length) / rows.length).toFixed(1)}%).`,
   ]
@@ -138,11 +158,23 @@ export function stats(days = 7): string {
     (r) => r.cls,
   )
   if (classes.length) out.push("Classes: " + classes.map(([c, n]) => `${c} ${n}`).join(", "))
-  out.push("Verbs (count, failed, middle time):")
+  out.push("Verbs (count, failed, middle time, middle answer):")
   for (const [verb, n] of tally(rows, (r) => r.verb).slice(0, 20)) {
-    const these = rows.filter((r) => r.verb === verb)
-    out.push(`  ${verb} ${n}, ${these.filter((r) => r.code).length} failed, ${mid(these)} ms`)
+    const these = rows.filter((r) => r.verb === verb),
+      size = got(these.map((r) => r.out))
+    out.push(
+      `  ${verb} ${n}, ${these.filter((r) => r.code).length} failed, ${mid(these)} ms` +
+        (size.length ? `, ${middle(size)} bytes` : ""),
+    )
   }
+  const sizes = got(rows.map((r) => r.out)),
+    mem = got(rows.map((r) => r.mem))
+  if (sizes.length) out.push(`Answers: ${sizes.reduce((a, b) => a + b, 0)} bytes in ${sizes.length} commands.`)
+  if (starts.length)
+    out.push(
+      `Starts: ${starts.length} commands waited for the browser, middle ${middle(starts)} ms, most ${Math.max(...starts)} ms.`,
+    )
+  if (mem.length) out.push(`Memory: middle ${middle(mem)} MB, most ${Math.max(...mem)} MB.`)
   if (events.size)
     out.push(
       "Events: " +

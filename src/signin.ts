@@ -3,6 +3,7 @@
 // of them. It stops, and says so, at anything that needs a person: an SMS, a push, an emailed code, a security
 // question, a passkey the item lacks, or a captcha.
 import type { Locator, Page } from "playwright"
+import { atRest } from "./look.ts"
 import { hide } from "./mask.ts"
 import { keys, pause, press, rnd, type Pointer } from "./human.ts"
 import { attach, detach, lend, type WebAuthn } from "./passkey.ts"
@@ -135,7 +136,7 @@ async function steps(c: Ctx, w: WebAuthn | null, name?: string, url?: string): P
     await p.waitForLoadState("domcontentloaded", { timeout: 15000 }).catch(() => {})
     // Done waiting when the box goes, or a code box or an error shows up beside it.
     while (Date.now() - from < 15000) {
-      await pause(800)
+      await pause(250)
       if (!(await l.isVisible().catch(() => false)) || (!asked && (await look()).otp)) break
       if (
         await p
@@ -145,7 +146,7 @@ async function steps(c: Ctx, w: WebAuthn | null, name?: string, url?: string): P
       )
         break
     }
-    await pause(1500)
+    await atRest(p, 1500)
   }
   // A floating label can sit over a box and take the click; then the box is focused directly.
   const put = async (l: Locator, v: string) => {
@@ -159,7 +160,7 @@ async function steps(c: Ctx, w: WebAuthn | null, name?: string, url?: string): P
   const said = `${it.name} on ${hostOf(p.url())}`
   // A cookie banner takes the focus from the form. Its "reject" button is pressed (never "accept").
   const banner = async () => {
-    await pause(1500)
+    await atRest(p, 1500)
     const no = await p
       .getByRole("button", {
         name: /^(reject|decline|refuse)( all| unnecessary| non-essential| optional| additional)?( cookies)?$|^(only|use) (necessary|essential|required)( cookies)?( only)?$|^necessary (cookies )?only$/i,
@@ -169,7 +170,7 @@ async function steps(c: Ctx, w: WebAuthn | null, name?: string, url?: string): P
     for (const l of no)
       if (await l.isVisible().catch(() => false)) {
         await press(s, l, t)
-        await pause(800)
+        await l.waitFor({ state: "hidden", timeout: 800 }).catch(() => {})
         return
       }
   }
@@ -246,9 +247,9 @@ async function steps(c: Ctx, w: WebAuthn | null, name?: string, url?: string): P
         clicked = true
         await press(s, btn, t)
         await p.waitForLoadState("load", { timeout: 10000 }).catch(() => {})
-        await pause(2500)
+        await atRest(p, 2500)
       } else if (!typed && step < 3) {
-        await pause(2500) // a page that draws its form late, or redirects
+        await atRest(p, 2500, 3) // a page that draws its form late, or redirects
       } else if (clicked && !typed) {
         await p.waitForLoadState("load", { timeout: 10000 }).catch(() => {})
         return `✓ signed in: ${said} (a remembered account)\n  ${p.url().split("?")[0]}`

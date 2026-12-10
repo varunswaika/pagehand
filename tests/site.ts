@@ -90,6 +90,7 @@ async function key() {
     `<form method=post action="${action}"><label>Username <input name=username autocomplete=username></label>
      <label>Password <input type=password name=password autocomplete=current-password></label><button>Sign in</button></form>`
 
+  const loads: Record<string, number> = {}
   const server = http.createServer((q, r) => {
     const url = new URL(q.url || "/", "http://localhost")
     const send = (code: number, html: string, head: Record<string, string> = {}) => {
@@ -133,6 +134,25 @@ async function key() {
         // A button whose page stays busy after the click, one that is disabled, one under a cover, and a global of
         // the page's own; and a web font that never loads.
         // A button that shows itself 6 s after the page loads, and counts its clicks.
+        // Fast the first time, and ?ms slow each time after: a page that is slow to come back.
+        case "/again": {
+          const n = (loads[url.search] = (loads[url.search] || 0) + 1)
+          return setTimeout(
+            () => send(200, page("Again", `<p id=n>load ${n}</p>`)),
+            n > 1 ? Number(url.searchParams.get("ms")) : 0,
+          )
+        }
+        // Boxes named from outside: a label beside its box, one around it, and a role that says nothing yet.
+        case "/labels":
+          return send(
+            200,
+            page(
+              "Labels",
+              `<input type=checkbox id=a><label for=a id=la>Alpha</label>
+               <label id=lb>Beta <input type=checkbox id=b></label>
+               <span role=checkbox id=rc tabindex=0 onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked') !== 'true')">Gamma</span>`,
+            ),
+          )
         case "/late":
           return send(
             200,
@@ -140,6 +160,35 @@ async function key() {
               "Late",
               `<button id=late style="display:none" onclick="this.dataset.n = +(this.dataset.n || 0) + 1">Late</button>
                <script>setTimeout(() => (document.querySelector('#late').style.display = ''), 6000)</script>`,
+            ),
+          )
+        // A page that fetches what it shows: as it loads, a moment after a click, and long after one.
+        case "/spa":
+        case "/spa/next":
+          return send(
+            200,
+            page(
+              "Spa",
+              `<p id=n>…</p><p id=spin>Saving</p>
+               <button onclick="setTimeout(() => fetch('/data.json').then(r => r.json()).then(d => add('late', 'Loaded ' + d.n)), 250)">Load</button>
+               <button onclick="setTimeout(() => { add('done', 'Saved at last'); spin.remove() }, 2500)">Save</button>
+               <button onclick="setTimeout(() => history.pushState({}, '', '/spa/next'), 2500)">Go</button>
+               <script>const add = (id, text) => { const e = document.createElement('p'); e.id = id; e.textContent = text; document.body.append(e) }
+               fetch('/data.json').then(r => r.json()).then(d => { n.textContent = 'Count ' + d.n })</script>`,
+            ),
+          )
+        // Checkboxes as sites draw them: a hidden input under its label's drawn box, an input under a cover, a
+        // role=checkbox, a hidden input with no label, and a drawn box that takes no click.
+        case "/boxes":
+          return send(
+            200,
+            page(
+              "Boxes",
+              `<input type=checkbox id=news style="position:absolute;opacity:0;width:0;height:0"><label for=news><span>☐</span> News</label>
+               <label style="position:relative;display:block">Terms <input type=checkbox id=terms><span style="position:absolute;inset:0"></span></label>
+               <div role=checkbox id=dark aria-checked=false tabindex=0 onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked') !== 'true')">Dark</div>
+               <input type=checkbox id=bare style="display:none">
+               <div role=checkbox id=dead aria-checked=false>Dead</div><p id=plain>Plain</p>`,
             ),
           )
         case "/stuck":

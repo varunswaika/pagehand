@@ -41,6 +41,113 @@ const list = (opts: string[]) =>
 const OPTS = "[role=option],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],[role=treeitem]"
 
 /**
+ * check and uncheck: sets a box, native or custom. A box that reads as wanted is left alone. Else it is clicked; one a
+ * click cannot reach (a hidden input under a drawn box, as most styled checkboxes are) is set by its label, and, with
+ * no label and no --human, by a click event of its own. A click that went in and changed nothing is said, not retried,
+ * so a box is never set and unset again.
+ */
+export async function tick(s: Session, p: Page, l: Locator, on: boolean, t: T, name: string): Promise<void> {
+  // Its own checked state, its aria-checked, or that of the one box inside it. null: it has none to read.
+  const reads = () =>
+    l.evaluate(
+      (e: any) => {
+        const box = (x: any) => x.tagName === "INPUT" && /^(checkbox|radio)$/.test(x.type)
+        if (box(e)) return e.checked as boolean
+        // A label reads as the box it names, beside it or inside it.
+        if (e.tagName === "LABEL" && e.control && box(e.control)) return e.control.checked as boolean
+        const aria = e.getAttribute("aria-checked")
+        if (aria !== null) return aria === "true"
+        // A box by its role that says nothing reads as not checked.
+        if (/^(checkbox|radio|switch|menuitemcheckbox|menuitemradio)$/.test(e.getAttribute("role") || "")) return false
+        const inner = e.querySelectorAll("input[type=checkbox], input[type=radio], [aria-checked]")
+        if (inner.length !== 1) return null
+        return box(inner[0]) ? (inner[0].checked as boolean) : inner[0].getAttribute("aria-checked") === "true"
+      },
+      null,
+      t,
+    )
+  const want = on ? "checked" : "not checked"
+  const was = await reads()
+  if (was === null) throw new Error(`${name} is not a checkbox: it has no checked state to read. Use click.`)
+  if (was === on) return
+  // A page that draws the box itself may take a moment to show the click.
+  const took = async () => {
+    for (const end = Date.now() + 1500; Date.now() < end; await pause(100))
+      if ((await reads().catch(() => null)) === on) return true
+    return false
+  }
+  const click = (x: Locator, ms: number) => (s.human ? press(s, x, { timeout: ms }) : x.click({ timeout: ms }))
+  // A click that could not go in (covered, hidden) is told by its time running out.
+  const tried = async (x: Locator, ms: number): Promise<"in" | "set" | Error> => {
+    try {
+      await click(x, ms)
+    } catch (e) {
+      if (!/Timeout \d+ms exceeded/.test(String((e as Error)?.message))) throw e
+      return (await took()) ? "set" : (e as Error)
+    }
+    return (await took()) ? "set" : "in"
+  }
+  const unchanged = (how: string) =>
+    new Error(`${how} ${name} went in, but it still reads ${on ? "not checked" : "checked"}.`)
+  let last: Error | undefined
+  // Something else under the pointer at its middle (the box the page draws over it): the click would only wait there.
+  const covered = () =>
+    l
+      .evaluate(
+        (e: Element) => {
+          const r = e.getBoundingClientRect()
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+          if (!hit || hit.contains(e)) return false
+          for (let n: any = e; n; n = n.parentNode || n.host) if (n === hit) return false
+          return !e.contains(hit)
+        },
+        null,
+        { timeout: 1000 },
+      )
+      .catch(() => false)
+  if ((await l.isVisible().catch(() => false)) && !(await covered())) {
+    const r = await tried(l, Math.min(t.timeout, 5000))
+    if (r === "set") return
+    if (r === "in") throw unchanged("The click on")
+    last = r
+  }
+  // Its label: the one that names it by id, then the one around it.
+  const id = await l.getAttribute("id", { timeout: 1000 }).catch(() => null)
+  const labels = [...(id ? [p.locator(`label[for=${JSON.stringify(id)}]`)] : []), l.locator("xpath=ancestor::label[1]")]
+  for (const x of labels) {
+    if (
+      !(await x
+        .first()
+        .isVisible()
+        .catch(() => false))
+    )
+      continue
+    going(s.turn)
+    const r = await tried(x.first(), 3000)
+    if (r === "set") {
+      s.notes.push(`(${name} is under what the page draws for it, so its label was clicked.)`)
+      return
+    }
+    if (r === "in") throw unchanged("The click on the label of")
+    last = r
+  }
+  // A hidden input with no label to click: its own click event, as the page's script would send. Never with --human.
+  if (!s.human && (await l.evaluate((e: any) => e.tagName === "INPUT", null, { timeout: 1000 }).catch(() => false))) {
+    await l.dispatchEvent("click", {}, { timeout: 3000 })
+    if (await took()) {
+      s.notes.push(`(${name} is hidden and has no label, so it was set by a click event of its own.)`)
+      return
+    }
+  }
+  throw (
+    last ||
+    new Error(
+      `${name} is hidden and has no label to click, so it was not set to ${want}. Click what the page draws for it.`,
+    )
+  )
+}
+
+/**
  * select on a native <select> picks by value or label. On anything else (a custom dropdown) it opens the control, typing
  * into it when it is a box, finds the options that showed up (its aria-controls list first), and clicks the match.
  * Answers the option's text.
@@ -206,9 +313,7 @@ export async function fillForm(s: Session, p: Page, text: string, t: T, file: (f
         ))
       if (kind === "check") {
         const on = value === true || /^(true|yes|on|1|checked)$/i.test(String(value))
-        if (s.human) {
-          if ((await l.isChecked(t)) !== on) await press(s, l, t)
-        } else await l.setChecked(on, t)
+        await tick(s, p, l, on, t, n)
       } else if (kind === "select") await choose(s, p, l, String(value), t, n)
       else if (kind === "file")
         await l.setInputFiles(

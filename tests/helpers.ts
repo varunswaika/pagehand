@@ -83,18 +83,30 @@ export function home(config: Record<string, unknown> = {}, env: Record<string, s
             .filter((f) => f.endsWith(".lock"))
             .map((f) => Number(fs.readFileSync(path.join(runDir, f), "utf8")))
         : []
-      for (const pid of pids) {
+      // Only a server of this home is signalled: a lock left by one that died may name a pid another process has since.
+      const own = pids.filter((pid) => serves(pid, dir))
+      for (const pid of own) {
         try {
           process.kill(pid, "SIGTERM")
         } catch {
           /* gone */
         }
       }
-      for (const end = Date.now() + 15000; Date.now() < end && pids.some(alive);)
+      for (const end = Date.now() + 15000; Date.now() < end && own.some((pid) => serves(pid, dir));)
         await new Promise((r) => setTimeout(r, 200))
-      for (const pid of pids.filter(alive)) process.kill(pid, "SIGKILL")
+      for (const pid of own.filter((pid) => serves(pid, dir))) process.kill(pid, "SIGKILL")
       fs.rmSync(dir, { recursive: true, force: true })
     },
+  }
+}
+
+/** Whether a process is a pagehand of this home: it runs with this PAGEHAND_HOME. Where /proc can't say, whether it lives. */
+function serves(pid: number, dir: string): boolean {
+  if (!pid || !alive(pid)) return false
+  try {
+    return fs.readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").includes(`PAGEHAND_HOME=${dir}`)
+  } catch (e: any) {
+    return e.code === "ENOENT" && !fs.existsSync("/proc/self/environ")
   }
 }
 

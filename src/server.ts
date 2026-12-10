@@ -10,7 +10,7 @@ import type { Browser, BrowserContext, Page } from "playwright"
 import { addon, NAME, say, type Backend, type Kit } from "./addon.ts"
 import { annotate } from "./annotate.ts"
 import { loadConfig, lockOf, noteOf, profileDir, RUN, shared as sharedName, socketOf, type Config } from "./config.ts"
-import { choose, fillForm } from "./forms.ts"
+import { choose, fillForm, tick } from "./forms.ts"
 import { keys, pause, press, pressAt, reach, rnd, settle, wheel, type Turn } from "./human.ts"
 import {
   docOf,
@@ -40,6 +40,8 @@ import { bare, listen, network } from "./watch.ts"
 import { block, unblock } from "./block.ts"
 
 export interface Request {
+  /** How long the client waited for the server to start before it sent this, in ms. */
+  started?: number
   session: string
   args: string[]
   cwd: string
@@ -57,6 +59,8 @@ export interface Request {
 }
 
 export interface Reply {
+  /** The server was stopping, so the command did not run: the client asks the next server. */
+  again?: boolean
   code: number
   out: string
   /** The server ends after this reply. */
@@ -106,7 +110,9 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     PARK = fresh ? ms("PAGEHAND_PARK_MS", config.parkMinutes * 60000) : 0,
     NAP = fresh && config.nap ? 1 : 0,
     WAIT = config.waitSeconds * 1000,
-    ABANDON = config.abandonMinutes * 60000
+    ABANDON = config.abandonMinutes * 60000,
+    BEAT = ms("PAGEHAND_BEAT_MS", 5000),
+    REOPEN = ms("PAGEHAND_REOPEN_MS", 45000)
   const log = (line: string) => console.error(new Date().toTimeString().slice(0, 8), line)
   // Whose turn ended, and for whom, kept in a file so the holder is told even if the browser stopped in between. And
   // each session's address and view, kept when the browser had to start again, for the session's next command.
@@ -181,6 +187,11 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   fs.rmSync(HELD, { force: true })
   let last = Date.now(),
     ending = false
+  // A promise's value, or other when it has not come in ms.
+  const within = <T>(work: Promise<T>, ms: number, other: T): Promise<T> => {
+    let t: NodeJS.Timeout
+    return Promise.race([work, new Promise<T>((ok) => (t = setTimeout(ok, ms, other)))]).finally(() => clearTimeout(t))
+  }
   const kit: Kit = {
     profile,
     tag,
@@ -198,6 +209,9 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     tabId: (s, p) => tabId(s, p),
     blank: () => blank(),
     quit: () => quit(),
+    more: (s, ms) => {
+      if (s.busy && s.until) s.until = Math.min(s.until + ms, s.cap || s.until)
+    },
   }
   // A profile has one set of cookies. With oneDriver one session drives it at a time and the rest wait in line;
   // otherwise each session has its own window on it, and only a sign-in to the same site waits for another's.
@@ -245,7 +259,13 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       c.on("data", (d) => {
         data += d
         if (!data.includes("\n")) return
-        const reply = (r: Reply) => c.end(JSON.stringify(r), () => r.last && quit())
+        // A space every few seconds shows a waiting client the server is alive. JSON skips it.
+        const beat = setInterval(() => left || c.write(" "), BEAT)
+        c.on("close", () => clearInterval(beat))
+        const reply = (r: Reply) => {
+          clearInterval(beat)
+          c.end(JSON.stringify(r), () => r.last && quit())
+        }
         let req: Request
         try {
           req = JSON.parse(data)
@@ -253,8 +273,10 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
           return reply({ code: 1, out: "✗ A request is one line of JSON." })
         }
         // A request that waited on a start that failed is told why here, so the note for the next command goes.
+        const arrived = Date.now()
         started.then(
-          () => receive(req, () => left).then(reply, (e) => reply({ code: 1, out: "✗ " + why(e) })),
+          () =>
+            receive(req, () => left, startup(req, arrived)).then(reply, (e) => reply({ code: 1, out: "✗ " + why(e) })),
           (e) => {
             fs.rmSync(noteOf(tag), { force: true })
             reply({ code: 1, out: "✗ " + why(e) })
@@ -399,8 +421,9 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
 
   // Each session's address and view, for its next command once the browser has started again. Cookies are not kept
   // in the file: a profile has its own on disk, and a fresh session's go with the browser.
+  // What an earlier stop kept for a session that has not come back yet is kept again, so it outlasts any number of stops.
   function keepResume(why: string) {
-    const kept: Record<string, unknown> = {}
+    const kept: Record<string, unknown> = { ...resume }
     for (const s of sessions.values()) {
       const t = s.parked?.tabs.find((x) => x.id === s.parked!.current)
       const url = s.parked ? t?.url || "" : s.current && !s.current.isClosed() ? s.current.url() : ""
@@ -408,7 +431,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       kept[s.name] = { url, view: s.view, media: s.media, inits: s.inits, why, at: Date.now() }
     }
     if (Object.keys(kept).length) fs.writeFileSync(RESUME, JSON.stringify(kept), { mode: 0o600 })
-    const parked: Record<string, unknown> = {}
+    const parked: Record<string, unknown> = { ...held }
     if (fresh)
       for (const s of sessions.values())
         if (s.parked) {
@@ -630,10 +653,33 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
   }
 
   // The run log's line for a request, or the add-on's own.
-  const logRun = (name: string, verb: string, began: number, r: Reply) =>
-    addon.runlog ? addon.runlog(kit, name, verb, began, r) : note(profile, name, verb, r.code, began, r.out, r.cls)
+  // The browser's memory is read at most every 15 s, as reading it takes a moment.
+  let memMB = 0,
+    memAt = 0
+  const logRun = (name: string, verb: string, began: number, r: Reply, start = 0) => {
+    if (browser && Date.now() - memAt > 15000) {
+      memAt = Date.now()
+      try {
+        memMB = memory()
+      } catch {
+        /* the log goes without it */
+      }
+    }
+    const more = { ...(start ? { start } : {}), ...(memMB ? { mem: memMB } : {}) }
+    return addon.runlog
+      ? addon.runlog(kit, name, verb, began, r, more)
+      : note(profile, name, verb, r.code, began, r.out, r.cls, more)
+  }
 
-  async function receive(req: Request, gone: () => boolean): Promise<Reply> {
+  // What a request waited for the browser to start: the client's wait for the server, and the server's for Chromium.
+  const startup = (req: Request, arrived: number) => {
+    const ms = (Number(req.started) || 0) + (Date.now() - arrived)
+    return ms > 20 ? ms : 0
+  }
+  // What each session was made from, kept in case it never gets to run a command.
+  const starts = new WeakMap<Session, { back?: (typeof resume)[string]; was?: (typeof held)[string] }>()
+  // waited: how long the request waited for the browser to start, for the run log.
+  async function receive(req: Request, gone: () => boolean, waited = 0): Promise<Reply> {
     const { session: name, args } = req
     if (args[0] === "status") {
       const who =
@@ -644,8 +690,12 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       const waiting = line.length ? `, waiting: ${line.join(", ")}` : ""
       return { code: 0, out: `${profile}: ${memory()} MB, ${solo ? "driven by" : "sessions"} ${who}${waiting}` }
     }
+    // A server that is stopping runs nothing more: the client asks the next one.
+    if (ending) return { code: 1, out: "✗ The browser was stopping. Run the command again.", again: true }
     log(`${name} ${args[0]}`)
-    const began = Date.now()
+    const began = Date.now() - waited
+    // One waiting time for the line and a seat together. The session's own set-up and earlier commands have their own.
+    const waitEnd = Date.now() + WAIT
     // A refusal still goes in the run log.
     const noted = (r: Reply) => (logRun(name, args[0], began, r), r)
     // With oneDriver, one session drives the profile until it runs close. The rest wait in line.
@@ -660,7 +710,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         first = holder.name
       line.push(name)
       log(`${name}: waiting for ${first}`)
-      while (Date.now() - from < WAIT && !gone() && !ending && (sessions.size || line[0] !== name)) {
+      while (Date.now() < waitEnd && !gone() && !ending && (sessions.size || line[0] !== name)) {
         // A holder with no command for a while, while someone waits, has walked away. Its turn ends.
         const h = [...sessions.values()][0]
         if (h && !h.busy && line[0] === name && Date.now() - Math.max(h.last, h.until || 0) > ABANDON) {
@@ -708,6 +758,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         return noted({ code: 0, out: `✓ Closed ${name}. Still on ${profile}: ${[...sessions.keys()].join(", ")}` })
       if (line.length) return noted({ code: 0, out: `✓ Closed ${name}. Next on ${profile}: ${line[0]}` })
       noted({ code: 0, out: "" })
+      if (Object.keys(resume).length || Object.keys(held).length) keepResume("idle")
       const told = await stop("closed", true)
       return { code: 0, out: `✓ Closed ${name} and stopped the ${profile} browser` + told, last: true }
     }
@@ -721,8 +772,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     }
     if (fresh && opening && active() >= config.sessions) {
       log(`${name}: waiting for a seat`)
-      const from = Date.now()
-      while (Date.now() - from < WAIT && active() >= config.sessions && !gone()) await pause(250)
+      while (Date.now() < waitEnd && active() >= config.sessions && !gone()) await pause(250)
       if (gone()) return { code: BUSY, out: "" }
       if (active() >= config.sessions) {
         const who = [...sessions.values()]
@@ -740,6 +790,8 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       }
     }
     let s = sessions.get(name)
+    // What a session this request makes is to start from.
+    const from = s ? undefined : { back: resume[name], was: held[name] }
     if (!s && solo && released.has(name)) {
       queued += say(
         "released",
@@ -816,6 +868,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         })
     }
     const ses = s
+    if (from) starts.set(ses, from)
     ses.cwd = req.cwd
     ses.human = !!req.human
     // --debug keeps the session's page errors from here on. It stays on until the session closes.
@@ -832,18 +885,119 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       req.show && !show
         ? say("window", { profile }, `\n  (${profile} is open without a window. Run close, then --show.)`)
         : ""
-    const job = ses.queue.then(
-      async () => {
-        if (ses.parked) await unpark(ses, args[0])
-        return run(ses, req)
-      },
-      (e) => ({ code: 1, out: "✗ " + why(e) }),
-    )
-    ses.queue = job.catch(() => {})
-    let r = await job
-    if (addon.answered) r = await addon.answered(kit, ses, req, r)
-    logRun(name, args[0], began, r)
+    // A command waits for the session's set-up and its earlier commands only as long as it would wait in line, counted
+    // from here: time spent in line or waiting for a seat is not taken from it. One that gave up, or whose client has
+    // gone, does not run when its turn comes.
+    let turn: "waiting" | "running" | "left" = "waiting"
+    const joined = Date.now()
+    // What the session's next command waits for after this one: an add-on's last look that was cut short.
+    let hold: Promise<unknown> = Promise.resolve()
+    const job = ses.queue
+      .then(
+        async (): Promise<Reply | null> => {
+          if (turn === "left" || gone()) {
+            turn = "left"
+            log(`${name} ${args[0]}: not run, its client had left`)
+            return null
+          }
+          turn = "running"
+          ses.used = true
+          // Tabs are reopened once. A reopen past its time goes on alone, and the next command waits for it again:
+          // nothing runs beside it, so what it sets when it ends (the current tab, the tab numbers) is not undone.
+          if (ses.parked && !ses.reopen) {
+            // Each tab may take its own load time to reopen, and no longer.
+            const secs = Math.round(config.deadlineSeconds + (REOPEN / 1000) * ses.parked.tabs.length)
+            const mine = (ses.reopen = { done: unpark(ses, args[0]).then(() => true), secs })
+            const over = mine.done.then(
+              () => {},
+              () => {},
+            )
+            ses.inflight = over
+            void over.then(() => {
+              if (ses.reopen === mine) ses.reopen = undefined
+              if (ses.inflight === over) ses.inflight = undefined
+            })
+          }
+          if (ses.reopen) {
+            const { done, secs } = ses.reopen
+            if (!(await within(done, secs * 1000, false)))
+              return {
+                code: 1,
+                out: `✗ Not run: the session's tabs did not reopen in ${secs} seconds. Run it again.`,
+              }
+          }
+          return run(ses, req)
+        },
+        (e) => ({ code: 1, out: "✗ " + why(e) }),
+      )
+      .then((r) => (r && addon.answered ? lastLook(ses, req, r, (rest) => (hold = rest)) : r))
+    const tail = (ses.queue = job.catch(() => {}).then(() => hold))
+    const WAITED = Symbol("waited")
+    const first = await within<Reply | null | typeof WAITED>(job, WAIT, WAITED)
+    if (first === WAITED && turn === "waiting") {
+      turn = "left"
+      const secs = Math.round((Date.now() - joined) / 1000)
+      if (ses.used)
+        return noted({
+          code: BUSY,
+          out: `✗ Not run: ${name}'s earlier command was still running after ${secs} s. Try again.`,
+        })
+      // A session that never got to run a command holds nothing: once its set-up ends it is closed, unless a later
+      // command has come for it, and what it was to start from is kept for the next try.
+      void tail.then(async () => {
+        if (ses.queue !== tail || ses.used || sessions.get(name) !== ses) return
+        log(`${name}: closed, as its set-up outlasted its first command's wait`)
+        if (solo && line.length) await blank()
+        await end(ses)
+        const { back, was } = starts.get(ses) || {}
+        if (back && !resume[name]) resume[name] = back
+        if (was && !held[name]) held[name] = was
+      })
+      return noted({
+        code: BUSY,
+        out: `✗ Not run: ${name}'s tab was still being set up after ${secs} s. Try again.`,
+      })
+    }
+    const r = first === WAITED ? await job : first
+    if (!r) return { code: BUSY, out: "" }
+    logRun(name, args[0], began, r, waited)
     return { ...r, out: queued + r.out + shown }
+  }
+
+  // An add-on's last look at an answer has the command's time over again, and more when it asks (kit.more). Cut short,
+  // the answer goes without it, and the session's next command waits for it to end, so the two never run together.
+  async function lastLook(s: Session, req: Request, r: Reply, hold: (rest: Promise<unknown>) => void): Promise<Reply> {
+    let timer: NodeJS.Timeout | undefined
+    s.busy = true
+    s.until = Date.now() + config.deadlineSeconds * 1000
+    s.cap = s.until + MORE
+    try {
+      const work = addon.answered!(kit, s, req, r).then(
+        (mine) => ({ mine }),
+        (e) => (log(`${s.name} ${req.args[0]}: the add-on's last look at the answer failed: ${why(e)}`), { mine: r }),
+      )
+      const late = new Promise<null>((ok) => {
+        const tick = () => {
+          const left = s.until - Date.now()
+          if (left <= 0) ok(null)
+          else timer = setTimeout(tick, left)
+        }
+        tick()
+      })
+      const got = await Promise.race([work, late])
+      if (got) return got.mine || r
+      log(`${s.name} ${req.args[0]}: the add-on's last look at the answer gave none in time`)
+      const rest = Promise.race([work, pause(Math.max(0, (s.cap || 0) - Date.now()))]).then(() => {})
+      s.inflight = rest
+      void rest.then(() => s.inflight === rest && (s.inflight = undefined))
+      hold(rest)
+      return r
+    } finally {
+      clearTimeout(timer)
+      s.busy = false
+      s.until = 0
+      s.last = last = Date.now()
+    }
   }
 
   // On the shared profile a session is a context of its own: its own cookies, storage and tabs. A profile has the one
@@ -1080,8 +1234,11 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       : (/^(localhost|127\.|\[::1\])/.test(u) ? "http://" : "https://") + u
   async function go(s: Session, p: Page, url: string) {
     if (!url) throw new Error("open <url>")
+    const since = Date.now()
     await p.goto(address(url), { waitUntil: "domcontentloaded", timeout: 30000 })
     await p.waitForLoadState("load", { timeout: 10000 }).catch(() => {})
+    // What the page fetches and draws as it loads is waited for too, 3 s at most, so the next command finds it.
+    await settled(p, since).catch(() => {})
     if (s.human) await settle(s, p)
     return `✓ ${await p.title()}\n  ${p.url()}`
   }
@@ -1095,8 +1252,17 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     return { ...r, out: mask(r.out, found), ...(r.aside ? { aside: mask(r.aside, found) } : {}) }
   }
 
-  // Each command has a deadline, so one that never answers cannot hold the session's later ones.
+  // Each command has one deadline for its whole turn: the add-on's check before it, the command, the add-on's check
+  // after it and the masking of its answer. So nothing that never answers can hold the session's later commands. An
+  // add-on that has real work to do (a captcha to solve) asks for more time with kit.more, up to MORE in all.
   const STUCK = Symbol("stuck")
+  const MORE = 600000
+  // The time a wait may take over the deadline: its milliseconds, or its --timeout (30 s).
+  const waitCap = (rest: string[]) => {
+    const i = rest.indexOf("--timeout")
+    return (i >= 0 && Number(rest[i + 1])) || 30000
+  }
+  const waitMs = (a: string[]) => (a[0] !== "wait" ? 0 : /^\d+$/.test(a[1] || "") ? Number(a[1]) : waitCap(a))
   async function run(s: Session, req: Request): Promise<Reply> {
     const a = req.args
     s.busy = true
@@ -1104,7 +1270,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     const typing = s.human && /^(type|fill)$/.test(a[0]) ? a.slice(2).join(" ").length * 300 : 0
     const limit =
       config.deadlineSeconds * 1000 +
-      ((a[0] === "wait" && Number(a[1])) || 0) +
+      waitMs(a) +
       typing +
       (/^(signin|passkey|fill-form)$/.test(a[0]) || (a[0] === "get" && a.includes("--all")) ? 60000 : 0) +
       (a[0] === "screenshot" && a.some((x) => /^(--full|-f)$/.test(x)) ? 60000 : 0) +
@@ -1119,67 +1285,91 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
     if (s.inflight) await Promise.race([s.inflight, pause(5000)])
     s.inflight = undefined
     const turn: Turn = (s.turn = { dropped: false })
-    let work: Promise<string> | undefined
-    try {
-      if (s.halted && (!READS.test(a[0]) || (a[0] === "get" && a.includes("--all"))))
-        return {
-          code: WARNED,
-          out: `⚠ Stopped: ${s.halted}. Only get, snapshot, screenshot and tab list run now. Run close to end the session.`,
-        }
-      // An add-on's own check comes first, outside the deadline.
-      if (addon.before) s.said += (await addon.before(kit, s, req)) || ""
-      s.until = Date.now() + limit
-      const late = new Promise<never>((_, no) => {
-        timer = setTimeout(no, limit, STUCK)
-      })
-      work = command(s, req)
-      let r: Reply = { code: 0, out: await Promise.race([work, late]) }
-      clearTimeout(timer)
-      r.out += told()
-      if (/\(it went in; /.test(r.out)) log(`${s.name} ${a[0]}: went in, then the page held it past its time`)
-      r.code = answered(a[0], r.out)
-      if (addon.after) {
-        const mine = await addon.after(kit, s, req, r.out)
-        r = { ...mine, code: mine.code || r.code }
+    const began = Date.now()
+    s.until = began + limit
+    s.cap = s.until + MORE
+    // The timer reads the deadline each time it fires, so more time asked for moves it.
+    const late = new Promise<never>((_, no) => {
+      const tick = () => {
+        const left = s.until - Date.now()
+        if (left <= 0) no(STUCK)
+        else timer = setTimeout(tick, left)
       }
-      if (!addon.noWarnings && !s.halted && s.current && !s.current.isClosed()) {
-        // The last navigation's status counts only while the tab is still at that address.
-        const nav = status.get(s.current)
-        const here = nav && nav.url.split("#")[0] === s.current.url().split("#")[0] ? nav : undefined
-        const seen = warning(await look(s.current, here))
-        if (seen) {
-          s.halted = `${siteOf(s.current.url())} showed "${seen}"`
-          log(`${s.name} ${a[0]}: ${s.halted}`)
-          r = {
+      tick()
+    })
+    late.catch(() => {})
+    // How far the turn got, and the command's own answer once it has one.
+    const at = { stage: "before" as "before" | "command" | "after", ran: undefined as Reply | undefined }
+    const whole = (async (): Promise<Reply> => {
+      try {
+        if (s.halted && (!READS.test(a[0]) || (a[0] === "get" && a.includes("--all"))))
+          return {
             code: WARNED,
-            out:
-              r.out +
-              `\n⚠ ${s.halted}. Stopped: pagehand does not try to get past this. Report it to a person, then close.`,
+            out: `⚠ Stopped: ${s.halted}. Only get, snapshot, screenshot and tab list run now. Run close to end the session.`,
+          }
+        // An add-on's own check comes first. One that ends past the deadline runs nothing.
+        if (addon.before) s.said += (await addon.before(kit, s, req)) || ""
+        if (turn.dropped) throw STUCK
+        at.stage = "command"
+        let r: Reply = { code: 0, out: await command(s, req) }
+        if (turn.dropped) throw STUCK
+        r.out += told()
+        if (/\(it went in; /.test(r.out)) log(`${s.name} ${a[0]}: went in, then the page held it past its time`)
+        r.code = answered(a[0], r.out)
+        at.ran = r
+        at.stage = "after"
+        if (addon.after) {
+          const mine = await addon.after(kit, s, req, r.out)
+          r = { ...mine, code: mine.code || r.code }
+        }
+        if (!addon.noWarnings && !s.halted && s.current && !s.current.isClosed()) {
+          // The last navigation's status counts only while the tab is still at that address.
+          const nav = status.get(s.current)
+          const here = nav && nav.url.split("#")[0] === s.current.url().split("#")[0] ? nav : undefined
+          const seen = warning(await look(s.current, here))
+          if (seen && !turn.dropped) {
+            s.halted = `${siteOf(s.current.url())} showed "${seen}"`
+            log(`${s.name} ${a[0]}: ${s.halted}`)
+            r = {
+              code: WARNED,
+              out:
+                r.out +
+                `\n⚠ ${s.halted}. Stopped: pagehand does not try to get past this. Report it to a person, then close.`,
+            }
           }
         }
-      }
-      // eval and get answer with a value a script may parse, so what they met on the way goes on stderr.
-      const value = /^(eval|get)$/.test(a[0])
-      return await masked(s, { ...r, out: (value ? "" : s.said) + r.out, aside: s.aside + (value ? s.said : "") })
-    } catch (e) {
-      if (e !== STUCK && addon.failed) {
-        const r = await addon.failed(kit, s, req, e, s.said)
-        if (r) {
-          s.after = null
-          return await masked(s, { ...r, aside: s.aside + (r.aside || "") })
+        // eval and get answer with a value a script may parse, so what they met on the way goes on stderr.
+        const value = /^(eval|get)$/.test(a[0])
+        return await masked(s, { ...r, out: (value ? "" : s.said) + r.out, aside: s.aside + (value ? s.said : "") })
+      } catch (e) {
+        if (e === STUCK || turn.dropped) throw STUCK
+        if (addon.failed) {
+          const r = await addon.failed(kit, s, req, e, s.said)
+          if (r) {
+            s.after = null
+            return await masked(s, { ...r, aside: s.aside + (r.aside || "") })
+          }
         }
+        s.after = null
+        // What a click was doing when its time ran out, so a click reported failed can be checked later.
+        if (/^(click|check|uncheck)$/.test(a[0]) && /Timeout \d+ms/.test(String((e as Error)?.message)))
+          log(`${s.name} ${a[0]}: timed out at: ${steps(e) || "finding it"}`)
+        return await masked(s, { code: 1, out: s.said + "✗ " + why(e) + told(), aside: s.aside })
       }
+    })()
+    try {
+      return await Promise.race([whole, late])
+    } catch (e) {
+      if (e !== STUCK) throw e
       s.after = null
-      // What a click was doing when its time ran out, so a click reported failed can be checked later.
-      if (e !== STUCK && /^(click|check|uncheck)$/.test(a[0]) && /Timeout \d+ms/.test(String((e as Error)?.message)))
-        log(`${s.name} ${a[0]}: timed out at: ${steps(e) || "finding it"}`)
-      if (e !== STUCK) return await masked(s, { code: 1, out: s.said + "✗ " + why(e) + told(), aside: s.aside })
       turn.dropped = true
-      if (work)
-        s.inflight = work.then(
-          () => {},
-          () => {},
-        )
+      // The dropped work is remembered until it ends, so the next command gives it a moment and a park waits for it.
+      const rest = whole.then(
+        () => {},
+        () => {},
+      )
+      s.inflight = rest
+      void rest.then(() => s.inflight === rest && (s.inflight = undefined))
       const alive =
         s.current &&
         (await Promise.race([
@@ -1190,8 +1380,10 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
           pause(3000).then(() => false),
         ]))
       if (s.current && !alive) dead.set(s.current, "stopped answering")
-      log(`${s.name} ${a[0]}: no answer${alive ? "" : ", tab stuck"}`)
-      const secs = Math.round(limit / 1000)
+      log(
+        `${s.name} ${a[0]}: no answer${at.stage === "command" ? "" : ` from the add-on's check ${at.stage} it`}${alive ? "" : ", tab stuck"}`,
+      )
+      const secs = Math.round((Date.now() - began) / 1000)
       if (!alive && !(await answers())) {
         setTimeout(restart, 100)
         return {
@@ -1203,13 +1395,34 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
           ),
         }
       }
+      const tab = alive
+        ? "The page still answers."
+        : say("stuck", {}, "The tab is stuck: the next command opens a fresh one at the same address.")
+      if (at.stage === "before")
+        return {
+          code: 1,
+          out: `✗ Not run: the check before the command gave no answer in ${secs} seconds. ${tab}`,
+        }
+      // The command ran and has its answer: only the check after it is dropped. The answer keeps its exit code.
+      const ran = at.ran
+      if (at.stage === "after" && ran) {
+        const value = /^(eval|get)$/.test(a[0])
+        const note = `(The check after the command gave no answer in ${secs} seconds, so it was dropped. ${tab})`
+        const r = await within(
+          masked(s, { ...ran, out: (value ? "" : s.said) + ran.out, aside: s.aside + (value ? s.said : "") }).catch(
+            () => null,
+          ),
+          3000,
+          null,
+        )
+        // An answer that could not be checked for secrets is not given.
+        return r
+          ? { ...r, ...(value ? { aside: (r.aside || "") + note + "\n" } : { out: r.out + "\n" + note }) }
+          : { code: ran.code, out: "✓ Done\n" + note }
+      }
       return {
         code: 1,
-        out:
-          `✗ No answer in ${secs} seconds, so the command was dropped: it stops before its next step on the page. ` +
-          (alive
-            ? "The page still answers."
-            : say("stuck", {}, "The tab is stuck: the next command opens a fresh one at the same address.")),
+        out: `✗ No answer in ${secs} seconds, so the command was dropped: it stops before its next step on the page. ${tab}`,
       }
     } finally {
       clearTimeout(timer)
@@ -1224,6 +1437,67 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       s.until = 0
       s.last = last = Date.now()
     }
+  }
+
+  // wait <ms>, or for a condition: <sel> shown, --gone <sel>, --text <words> shown, --url [part], --idle. Each
+  // condition has --timeout <ms> (30 s), and says so when it runs out.
+  async function waitFor(s: Session, p: Page, rest: string[]): Promise<string> {
+    const cap = waitCap(rest)
+    const at = rest.indexOf("--timeout")
+    const words = at < 0 ? rest : [...rest.slice(0, at), ...rest.slice(at + 2)]
+    const [how, ...more] = words
+    const from = Date.now()
+    const took = () => `${((Date.now() - from) / 1000).toFixed(1)} s`
+    const ran = (what: string) => (e: unknown) => {
+      if (!/Timeout \d+ms exceeded/.test(String((e as Error)?.message))) throw e
+      throw new Error(`${what} in ${cap / 1000} s. snapshot shows the page as it is.`)
+    }
+    if (!how)
+      throw new Error("wait <ms> | <sel> | --gone <sel> | --text <words> | --url [part] | --idle, with --timeout <ms>")
+    if (/^\d+$/.test(how)) {
+      await p.waitForTimeout(Number(how))
+      return "✓ Done"
+    }
+    if (how === "--idle") {
+      const moving = await steady(p, cap)
+      if (moving)
+        throw new Error(`The page was not idle in ${cap / 1000} s: ${moving}. snapshot shows the page as it is.`)
+      return `✓ Idle (${took()})`
+    }
+    if (how === "--text") {
+      const text = more.join(" ")
+      if (!text) throw new Error("wait --text <words>")
+      await p
+        .getByText(text)
+        .first()
+        .waitFor({ state: "visible", timeout: cap })
+        .catch(ran(`${JSON.stringify(text)} did not show`))
+      return `✓ ${JSON.stringify(text)} shows (${took()})`
+    }
+    if (how === "--url") {
+      const part = more[0] || "",
+        was = p.url()
+      await p
+        .waitForURL((u) => (part ? u.href.includes(part) : u.href !== was), { timeout: cap, waitUntil: "commit" })
+        .catch(ran(part ? `The address did not come to hold ${JSON.stringify(part)}` : "The address did not change"))
+      return `✓ Now at ${p.url()} (${took()})`
+    }
+    if (how === "--gone") {
+      if (!more[0]) throw new Error("wait --gone <sel>")
+      // A ref the page has already taken away is gone.
+      const l = await find(s, p, more[0]).catch((e) => {
+        if (/ is gone: /.test(String(e?.message))) return null
+        throw e
+      })
+      await l?.waitFor({ state: "hidden", timeout: cap }).catch(ran(`${more[0]} was still there`))
+      return `✓ ${more[0]} is gone (${took()})`
+    }
+    if (how.startsWith("--"))
+      throw new Error(
+        `wait has no ${how}. It has --gone <sel>, --text <words>, --url [part], --idle and --timeout <ms>.`,
+      )
+    await (await find(s, p, how)).waitFor({ timeout: cap }).catch(ran(`${how} did not show`))
+    return `✓ ${how} shows (${took()})`
   }
 
   async function command(s: Session, req: Request): Promise<string> {
@@ -1318,10 +1592,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
           s,
           p,
           `${on ? "checked" : "unchecked"} ${label(s, rest[0])}`,
-          async () => {
-            if (!s.human) return l.setChecked(on, t)
-            if ((await l.isChecked(t)) !== on) await press(s, l, t)
-          },
+          () => tick(s, p, l, on, t, label(s, rest[0])),
           { field: l, sel: rest[0], clicks: true },
         )
       }
@@ -1381,9 +1652,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         return "✓ Done"
       }
       case "wait":
-        if (/^\d+$/.test(rest[0])) await p.waitForTimeout(Number(rest[0]))
-        else await (await find(s, p, rest[0])).waitFor({ timeout: 30000 })
-        return "✓ Done"
+        return waitFor(s, p, rest)
       case "get":
         return get(s, p, rest, t)
       case "url":
