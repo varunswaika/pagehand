@@ -10,7 +10,7 @@ import type { Browser, BrowserContext, Page } from "playwright"
 import { addon, NAME, say, type Backend, type Kit } from "./addon.ts"
 import { annotate } from "./annotate.ts"
 import { loadConfig, lockOf, noteOf, profileDir, RUN, shared as sharedName, socketOf, type Config } from "./config.ts"
-import { choose, fillForm } from "./forms.ts"
+import { choose, fillForm, tick } from "./forms.ts"
 import { keys, pause, press, pressAt, reach, rnd, settle, wheel, type Turn } from "./human.ts"
 import {
   docOf,
@@ -1490,10 +1490,7 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
           s,
           p,
           `${on ? "checked" : "unchecked"} ${label(s, rest[0])}`,
-          async () => {
-            if (!s.human) return l.setChecked(on, t)
-            if ((await l.isChecked(t)) !== on) await press(s, l, t)
-          },
+          () => tick(s, p, l, on, t, label(s, rest[0])),
           { field: l, sel: rest[0], clicks: true },
         )
       }

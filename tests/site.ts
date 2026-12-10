@@ -157,6 +157,20 @@ async function key() {
                fetch('/data.json').then(r => r.json()).then(d => { n.textContent = 'Count ' + d.n })</script>`,
             ),
           )
+        // Checkboxes as sites draw them: a hidden input under its label's drawn box, an input under a cover, a
+        // role=checkbox, a hidden input with no label, and a drawn box that takes no click.
+        case "/boxes":
+          return send(
+            200,
+            page(
+              "Boxes",
+              `<input type=checkbox id=news style="position:absolute;opacity:0;width:0;height:0"><label for=news><span>☐</span> News</label>
+               <label style="position:relative;display:block">Terms <input type=checkbox id=terms><span style="position:absolute;inset:0"></span></label>
+               <div role=checkbox id=dark aria-checked=false tabindex=0 onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked') !== 'true')">Dark</div>
+               <input type=checkbox id=bare style="display:none">
+               <div role=checkbox id=dead aria-checked=false>Dead</div><p id=plain>Plain</p>`,
+            ),
+          )
         case "/stuck":
           return send(200, page("Stuck", STUCK))
         case "/font":

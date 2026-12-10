@@ -57,7 +57,12 @@ export interface Look {
  * gone. It makes the page's refs current: an element keeps its ref while it lives, so earlier refs still work. A part is
  * read first and the whole page last, as each look replaces the refs the page answers to.
  */
-export async function snap(s: Session, p: Page, o: { boxes?: boolean; scope?: Locator | null } = {}): Promise<Look> {
+export async function snap(
+  s: Session,
+  p: Page,
+  // live: asked once the page has been read; false means the caller gave up waiting, and nothing is kept.
+  o: { boxes?: boolean; scope?: Locator | null; live?: () => boolean } = {},
+): Promise<Look> {
   const hidden = await secrets(p),
     doc = await docOf(p)
   if (s.refPage !== p || (doc && s.refDoc !== doc))
@@ -65,6 +70,7 @@ export async function snap(s: Session, p: Page, o: { boxes?: boolean; scope?: Lo
   if (!s.refDoc) s.refDoc = doc
   const part = o.scope ? await o.scope.ariaSnapshot({ mode: "ai", timeout: 15000 }) : ""
   const raw = await p.ariaSnapshot({ mode: "ai", timeout: 15000, ...(o.boxes ? { boxes: true } : {}) })
+  if (o.live && !o.live()) throw new Error("The page was read too late to use.")
   s.prefix = prefixOf(raw)
   const read = (text: string) => parse(mask(s.prefix ? text.split(`[ref=${s.prefix}e`).join("[ref=e") : text, hidden))
   const all = read(raw),
@@ -244,9 +250,13 @@ export async function remember(s: Session, p: Page, doc: string, name: string, l
   // The same field set again, by this name or another (a selector, then a label in fill-form), keeps only the new value.
   const el = await loc.elementHandle({ timeout: 1000 }).catch(() => null)
   const keep = []
-  for (const f of s.fills)
-    if (f.name !== name && !(el && f.p === p && (await f.loc.evaluate((a, b) => a === b, el).catch(() => false))))
-      keep.push(f)
+  // Only a field still on the page is asked whether it is this one: one the page took away would be waited for.
+  const same = async (f: (typeof s.fills)[number]) =>
+    !!el &&
+    f.p === p &&
+    (await f.loc.count().catch(() => 0)) === 1 &&
+    (await f.loc.evaluate((a, b) => a === b, el, { timeout: 1000 }).catch(() => false))
+  for (const f of s.fills) if (f.name !== name && !(await same(f))) keep.push(f)
   await el?.dispose().catch(() => {})
   s.fills = keep.concat({ p, doc, name, loc, v }).slice(-10)
 }
@@ -504,16 +514,26 @@ export async function receipt(
     for (const d of loads) lines.push(`→ download ${d} (download <sel> saves one)`)
     if (doc && doc0 && doc !== doc0)
       return [head + ` → now at "${await p.title().catch(() => "")}"`, "  " + p.url(), ...lines].join("\n")
-    const now = await snap(s, p).catch(() => null)
+    // The field is read back first, as that is quick. The page's lines are then read for what else changed, 4 s at
+    // most: a page too slow to read still gets its receipt.
     const { field, sel = "" } = o
     if (field) {
       const loc = again(s, p, sel, field)
       const v = (await loc.count().catch(() => 0)) === 1 ? await shows(loc).catch(() => null) : null
+      if (over) return head
       if (v) {
         head += `: reads ${reads(v)}`
         await remember(s, p, doc, label(s, sel), loc, v)
       } else head += ": the field is gone from the page now"
     }
+    let reading = true
+    const now = await Promise.race([
+      snap(s, p, { live: () => reading && !over }).catch(() => null),
+      pause(4000).then(() => null),
+    ])
+    reading = false
+    if (over) return head
+    if (!now && base) head += " (the page was slow to read, so what else changed is not listed: snapshot shows it)"
     if (now && base) {
       let { added, gone } = diffLines(base, now.lines)
       // The field's own line is what it reads, said above, under its ref or, redrawn, its role and name.
@@ -539,12 +559,15 @@ export async function receipt(
     lines.push(...(await recheck(s, p)))
     return [head, ...lines].join("\n")
   }
+  // Once the time is up, what the late work finds is not kept.
+  let over = false
   try {
     return await Promise.race([
       after(),
-      pause(busy ? 3000 : 8000).then(
-        () => say() + (busy ? "" : " (the page was still busy after 8 s, so no receipt: snapshot shows it)"),
-      ),
+      pause(busy ? 3000 : 8000).then(() => {
+        over = true
+        return say() + (busy ? "" : " (the page was still busy after 8 s, so no receipt: snapshot shows it)")
+      }),
     ])
   } catch {
     return say()
