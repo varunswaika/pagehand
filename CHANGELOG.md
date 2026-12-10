@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
 ### Added
 
 - An add-on can give its own mouse, wheel and keys for `--human` (its `human` field): `glide`, `haul`, `settle`, `wheel`, `reach`, `press`, `pressAt` and `keys`, each in place of pagehand's of that name.

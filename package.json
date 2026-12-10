@@ -1,6 +1,6 @@
 {
   "name": "pagehand",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A browser command for AI agents and scripts: signed-in profiles, @ref snapshots, and vault sign-in where the agent never sees the secret.",
   "license": "MIT",
   "author": "Varun Agarwal",
