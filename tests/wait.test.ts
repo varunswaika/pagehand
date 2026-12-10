@@ -1,7 +1,9 @@
 // Waiting: open and click wait for what the page then fetches and draws, and wait takes a condition with a timeout.
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
-import { home, type Home } from "./helpers.ts"
+import { chromium } from "playwright"
+import { atRest } from "../src/look.ts"
+import { browserPath, home, type Home } from "./helpers.ts"
 import { site, type Site } from "./site.ts"
 
 let s: Site
@@ -54,5 +56,34 @@ test("open and click wait for what the page fetches; wait takes words, an elemen
     assert.ok(long.ms > 6500 && long.ms < 9500, `took ${long.ms} ms`)
   } finally {
     await h.end()
+  }
+})
+
+test("a sign-in step waits for the page to be at rest, not for a set time", async () => {
+  const b = await chromium.launch({ executablePath: browserPath() })
+  try {
+    const p = await b.newPage()
+    await p.goto(s.url + "/form")
+    const took = async (ms: number, calm?: number) => {
+      const from = Date.now()
+      await atRest(p, ms, calm)
+      return Date.now() - from
+    }
+    // A page at rest is known in under a second, where a set pause took all 2.5 s.
+    const still = await took(2500)
+    assert.ok(still < 1300, `took ${still} ms`)
+    // A page that keeps drawing for 1.2 s is waited for, and no longer than it needs.
+    await p.evaluate(() => {
+      const t = setInterval(() => document.body.append(document.createElement("i")), 80)
+      setTimeout(() => clearInterval(t), 1200)
+    })
+    const busy = await took(4000)
+    assert.ok(busy > 1100 && busy < 2800, `took ${busy} ms`)
+    // One that never rests is left at the time given.
+    await p.evaluate(() => void setInterval(() => document.body.append(document.createElement("i")), 80))
+    const never = await took(1500)
+    assert.ok(never >= 1450 && never < 2300, `took ${never} ms`)
+  } finally {
+    await b.close()
   }
 })

@@ -337,6 +337,22 @@ export async function quiet(p: Page, since: number) {
 }
 
 /**
+ * Waits until the page is at rest, ms at most: none of its requests in flight and none of its elements changing, calm
+ * looks running, at one address. A step of a sign-in waits for this in place of a set time.
+ */
+export async function atRest(p: Page, ms: number, calm = 2) {
+  const end = Date.now() + ms,
+    left = () => Math.max(1, end - Date.now())
+  for (let url = "", n = 0; Date.now() < end && n < calm;) {
+    const from = Date.now()
+    await Promise.race([quiet(p, from - 2000).catch(() => {}), pause(left())])
+    n = Date.now() - from < 450 && p.url() === url ? n + 1 : 1
+    url = p.url()
+    if (n < calm) await pause(Math.min(250, left()))
+  }
+}
+
+/**
  * Before a picture: waits until the page is still, so a chart is not caught mid-draw. Still is 500 ms with none of the
  * page's own document or data requests from the last 10 s in flight, no change to its elements, no layout shift and no
  * finite animation running. Time already quiet before the call counts, as the page's resource and layout-shift
