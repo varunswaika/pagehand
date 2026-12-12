@@ -23,6 +23,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Help directly after a command prints the guide without starting a browser or running the command.
+
 - `fill`, `type` and `select` took 8 s on a page that had taken away a field filled earlier: the receipt waited for the missing field. Now only fields still on the page are looked at.
 - A receipt reads the field back before it reads the page, and gives the page 4 s, so a slow page still gets "reads …". A page read that ends after its time is not kept.
 - A parked session's cookies and storage outlast any number of idle stops, not one.

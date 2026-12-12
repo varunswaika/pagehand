@@ -2,6 +2,7 @@ export const HELP = `pagehand: drive a real browser from the command line, for A
 
 Usage: pagehand [--profile <name>] [--session <name>] [--show] [--human] [--ads] [--vault rbw|bw] <command> [args]
 
+  <command> --help or <command> -h prints this guide without running the command.
   No --profile is the fresh browser: no sign-ins, no window, and each --session has its own cookies and tabs.
   --profile <name>  a signed-in profile that keeps its cookies. Several sessions drive it at once, each in its own window.
   --session <name>  your session (default: $PAGEHAND_SESSION, else "default").

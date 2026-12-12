@@ -49,7 +49,8 @@ export async function main(argv: string[]) {
   const ALIAS: Record<string, string> = { goto: "open", navigate: "open", key: "press", done: "close", stop: "close" }
   if (args[0] && ALIAS[args[0]]) args[0] = ALIAS[args[0]]
   const cmd = args[0]
-  if (!cmd || cmd === "help") return void process.stdout.write(HELP)
+  // Reserve only the first argument. Later positions can contain literal text.
+  if (!cmd || cmd === "help" || args[1] === "--help" || args[1] === "-h") return void process.stdout.write(HELP)
   if (cmd === "version") return void process.stdout.write(VERSION + "\n")
   if (cmd === "status") return void process.stdout.write((await status()) + "\n")
   if (cmd === "server") {
