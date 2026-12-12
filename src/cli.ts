@@ -4,10 +4,6 @@ import fs from "node:fs"
 import { fileURLToPath } from "node:url"
 import { addon } from "./addon.ts"
 import { profiles, send, status } from "./client.ts"
-import { HELP } from "./help.ts"
-import { stats } from "./runlog.ts"
-
-const VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version as string
 
 function fail(msg: string, code = 1): never {
   process.stderr.write(msg + "\n")
@@ -50,15 +46,22 @@ export async function main(argv: string[]) {
   if (args[0] && ALIAS[args[0]]) args[0] = ALIAS[args[0]]
   const cmd = args[0]
   // Reserve only the first argument. Later positions can contain literal text.
-  if (!cmd || cmd === "help" || args[1] === "--help" || args[1] === "-h") return void process.stdout.write(HELP)
-  if (cmd === "version") return void process.stdout.write(VERSION + "\n")
+  if (!cmd || cmd === "help" || args[1] === "--help" || args[1] === "-h")
+    return void process.stdout.write((await import("./help.ts")).HELP)
+  if (cmd === "version") {
+    const { version } = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"))
+    return void process.stdout.write(version + "\n")
+  }
   if (cmd === "status") return void process.stdout.write((await status()) + "\n")
   if (cmd === "server") {
     const r = await (await import("./script.ts")).scriptServer(args.slice(1))
     if (r) fail(r.out, r.code)
     return
   }
-  if (cmd === "stats") return void process.stdout.write(stats(Math.max(1, Number(args[1]) || 7)) + "\n")
+  if (cmd === "stats") {
+    const { stats } = await import("./runlog.ts")
+    return void process.stdout.write(stats(Math.max(1, Number(args[1]) || 7)) + "\n")
+  }
   if (cmd === "profiles") {
     const r = await profiles(args.slice(1))
     ;(r.code ? process.stderr : process.stdout).write(r.out + "\n")
@@ -73,7 +76,8 @@ export async function main(argv: string[]) {
   if (r.aside) process.stderr.write(r.aside.replace(/\n?$/, "\n"))
   // 0 and 5 and up are answers to act on, so they go to stdout; a failure (1 to 3) goes to stderr.
   if (r.out) (r.code === 0 || r.code >= 5 ? process.stdout : process.stderr).write(r.out + "\n")
-  process.exit(r.code)
+  // Let piped output drain before exiting.
+  process.exitCode = r.code
 }
 
 // Run as the command, not loaded by a launcher.

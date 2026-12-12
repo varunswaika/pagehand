@@ -1,7 +1,7 @@
 // The client: finds or starts the browser's server, sends one command, prints the answer, and exits with its code.
-import { spawn } from "node:child_process"
 import fs from "node:fs"
 import net from "node:net"
+import { setTimeout as pause } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import {
   ensureDirs,
@@ -15,12 +15,7 @@ import {
   RUN,
   socketOf,
 } from "./config.ts"
-import { forSite, holderOf, several, vaultOf } from "./vault.ts"
-import { pause } from "./human.ts"
-import { scripts } from "./script.ts"
 import type { Reply, Request } from "./server.ts"
-
-const CLI = fileURLToPath(new URL("./cli" + (import.meta.url.endsWith(".ts") ? ".ts" : ".js"), import.meta.url))
 
 /**
  * Sends one request and waits for its reply. Rejects when no server listens. silence: a server that has shown it is
@@ -28,7 +23,7 @@ const CLI = fileURLToPath(new URL("./cli" + (import.meta.url.endsWith(".ts") ? "
  */
 export function ask(sock: string, req: Request, timeout = 0, silence = 0): Promise<Reply> {
   return new Promise((ok, no) => {
-    const c = net.connect(sock)
+    const c = net.connect(sock).setEncoding("utf8")
     let data = "",
       sent = false,
       quiet: NodeJS.Timeout | undefined
@@ -86,6 +81,8 @@ function readNote(profile: string): string {
 }
 
 async function start(profile: string, show: boolean): Promise<string> {
+  const { spawn } = await import("node:child_process")
+  const CLI = fileURLToPath(new URL("./cli" + (import.meta.url.endsWith(".ts") ? ".ts" : ".js"), import.meta.url))
   const sock = socketOf(profile)
   const log = fs.openSync(logOf(profile), "a", 0o600)
   const child = spawn(process.execPath, [CLI, "__serve", profile, show ? "show" : ""], {
@@ -127,10 +124,10 @@ export interface Run {
 }
 
 export async function send(o: Run): Promise<Reply> {
-  ensureDirs()
   let profile = o.profile
   // signin <url> with no profile: the item is the site's, and the profile the one that signs in with it (or is named after it).
   if (!profile && o.args[0] === "signin" && /^https?:/.test(o.args[1] || "")) {
+    const { forSite, holderOf, several, vaultOf } = await import("./vault.ts")
     const url = o.args[1]
     const vault = vaultOf(o.vault || loadConfig().vault, process.env)
     if (!(await vault.unlocked()))
@@ -147,6 +144,7 @@ export async function send(o: Run): Promise<Reply> {
   }
   // signin with no profile: one profile per account, the one that signs in with the item, or one named after it, made on first use.
   if (!profile && o.args[0] === "signin" && o.args[1]) {
+    const { holderOf } = await import("./vault.ts")
     profile = holderOf({ name: o.args[1] }, profileNames()) || slug(o.args[1])
     if (!profile) return { code: 1, out: `✗ "${o.args[1]}" makes no profile name. Pass --profile.` }
   }
@@ -178,25 +176,14 @@ export async function send(o: Run): Promise<Reply> {
     vault: o.vault,
     bwSession: process.env.BW_SESSION,
   }
-  if (/^(close|done|stop)$/.test(o.args[0]) && !(await listening(sock)))
-    return { code: 0, out: `✓ Nothing was open on ${profile}.` }
-  let note = ""
-  for (let tries = 0; tries < 3; tries++) {
-    if (!(await listening(sock))) {
-      note = readNote(profile)
-      const from = Date.now()
-      const failed = await start(profile, o.show)
-      if (failed) return { code: 1, out: (note ? note + "\n" : "") + failed }
-      req.started = Date.now() - from
-    }
+  const closing = /^(close|done|stop)$/.test(o.args[0])
+  let note = "",
+    starts = 0,
+    stops = 0
+  for (;;) {
+    let r: Reply
     try {
-      const r = await ask(sock, req, 0, SILENCE)
-      // The server was stopping and ran nothing: once it has gone, the next one is started and asked.
-      if (r.again) {
-        for (const end = Date.now() + 20000; Date.now() < end && (await listening(sock));) await pause(200)
-        continue
-      }
-      return note ? { ...r, out: note + "\n" + r.out } : r
+      r = await ask(sock, req, 0, SILENCE)
     } catch (e: any) {
       // A reply lost once the request went is not asked for again: the command may have run.
       if (e.code === "LOST" || e.code === "SILENT") {
@@ -206,9 +193,22 @@ export async function send(o: Run): Promise<Reply> {
             : `The command may have run: check with snapshot. Its log: ${logOf(profile)}`
         return { code: 1, out: [note, "✗ " + e.message, why].filter(Boolean).join("\n") }
       }
-      if (!/ECONNREFUSED|ENOENT/.test(e.code || e.message)) throw e
-      await pause(500)
+      // Only a failed connect proves there was no listener and nothing was sent.
+      if (e.code !== "ECONNREFUSED" && e.code !== "ENOENT") throw e
+      if (closing) return { code: 0, out: `✓ Nothing was open on ${profile}.` }
+      if (++starts > 3) break
+      ensureDirs()
+      note ||= readNote(profile)
+      const from = Date.now()
+      const failed = await start(profile, o.show)
+      if (failed) return { code: 1, out: (note ? note + "\n" : "") + failed }
+      req.started = Date.now() - from
+      continue
     }
+    if (r.again !== true) return note ? { ...r, out: note + "\n" + r.out } : r
+    // The stopping server explicitly said it ran nothing. Wait for it to leave.
+    if (++stops === 3) break
+    for (const end = Date.now() + 20000; Date.now() < end && (await listening(sock));) await pause(200)
   }
   return { code: 1, out: `✗ Could not reach the ${profile} browser. Its log: ${logOf(profile)}` }
 }
@@ -217,15 +217,19 @@ export async function send(o: Run): Promise<Reply> {
 export async function status(): Promise<string> {
   ensureDirs()
   const socks = fs.readdirSync(RUN).filter((f) => f.endsWith(".sock"))
-  const lines: string[] = []
-  for (const f of socks) {
-    const profile = f.slice(0, -5)
-    try {
-      lines.push((await ask(socketOf(profile), { session: "", args: ["status"], cwd: "/" }, 5000)).out)
-    } catch {
-      fs.rmSync(socketOf(profile), { force: true })
-    }
-  }
+  const results = await Promise.all(
+    socks.map(async (f) => {
+      const profile = f.slice(0, -5)
+      try {
+        return (await ask(socketOf(profile), { session: "", args: ["status"], cwd: "/" }, 5000)).out
+      } catch {
+        // Only the server can safely remove its socket.
+        return undefined
+      }
+    }),
+  )
+  const lines = results.filter((line) => line !== undefined)
+  const { scripts } = await import("./script.ts")
   return [...lines, ...scripts()].join("\n") || "No browser is running."
 }
 

@@ -4,7 +4,7 @@
 import type { Frame, Locator, Page } from "playwright"
 import { pause } from "./human.ts"
 import { mask, SECRET_FIELDS } from "./mask.ts"
-import type { Session, Shown } from "./session.ts"
+import type { RefInfo, Session, Shown } from "./session.ts"
 import { ACTS, diffLines, isRef, lineOf, parse, prefixOf, refsIn, said, show, where, type Item } from "./snapshot.ts"
 import { flights } from "./watch.ts"
 
@@ -74,10 +74,16 @@ export async function snap(
   s.prefix = prefixOf(raw)
   const read = (text: string) => parse(mask(s.prefix ? text.split(`[ref=${s.prefix}e`).join("[ref=e") : text, hidden))
   const all = read(raw),
-    count = new Map<string, number>(),
-    id = (i: Item) => i.role + "\n" + i.name
-  for (const i of all) if (i.ref) count.set(id(i), (count.get(id(i)) || 0) + 1)
-  for (const i of all) if (i.ref) s.refInfo.set(i.ref, { role: i.role, name: i.name, uniq: count.get(id(i)) === 1 })
+    first = new Map<string, RefInfo>()
+  for (const { ref, role, name } of all) {
+    if (!ref) continue
+    const key = role + "\n" + name,
+      prev = first.get(key),
+      info = { role, name, uniq: !prev }
+    if (prev) prev.uniq = false
+    else first.set(key, info)
+    s.refInfo.set(ref, info)
+  }
   return { items: o.scope ? read(part) : all, all, lines: all.map(lineOf) }
 }
 
@@ -99,14 +105,16 @@ export async function snapshot(s: Session, p: Page, rest: string[]): Promise<str
     sel = at("-s") || at("--selector"),
     max = Number(at("--max")) || 0
   const r = await snap(s, p, { scope: sel ? await find(s, p, sel) : null })
-  const near = interactive ? where(r.all) : new Map<Item, string>()
-  const mark = (i: Item) => {
-    const line = show(i, interactive) + (near.has(i) ? ` (in ${JSON.stringify(near.get(i))})` : "")
-    return s.seen && s.known.size && i.act && !s.known.has(i.ref)
-      ? line.replace(`[ref=${i.ref}]`, `[ref=${i.ref}]*`)
-      : line
+  const lines = (items: Item[]) => {
+    const near = interactive ? where(r.all) : null
+    return (interactive ? items.filter((i) => i.act) : items).map((i) => {
+      const context = near?.get(i)
+      const line = show(i, interactive) + (context ? ` (in ${JSON.stringify(context)})` : "")
+      return s.seen && s.known.size && i.act && !s.known.has(i.ref)
+        ? line.replace(`[ref=${i.ref}]`, `[ref=${i.ref}]*`)
+        : line
+    })
   }
-  const lines = (items: Item[]) => (interactive ? items.filter((i) => i.act) : items).map(mark)
   let out: string,
     shown = r.items
   if (rest.includes("--diff") && s.seen) {
@@ -119,8 +127,8 @@ export async function snapshot(s: Session, p: Page, rest: string[]): Promise<str
       out = "(Most of the page changed, so here is all of it.)\n" + lines(r.all).join("\n")
     else {
       out = [...gone.map((l) => "- " + l), ...added.map((l) => "+ " + l)].join("\n")
-      const now = refsIn(added)
-      shown = r.all.filter((i) => now.includes(i.ref))
+      const now = new Set(refsIn(added))
+      shown = r.all.filter((i) => now.has(i.ref))
     }
   } else
     out =
