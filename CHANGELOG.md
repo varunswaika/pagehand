@@ -2,7 +2,7 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-12
 
 ### Added
 
@@ -12,6 +12,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- Warm commands use one connection. Large snapshot diffs and repeated labels take fewer passes.
+- Only Bitwarden sign-in and passkey commands using `bw` receive the client’s vault session.
 - A command has one deadline for its whole turn: an add-on's `before`, `after` and `failed` hooks and the masking of the answer count too. A `before` that gives no answer ends the command unrun with exit 1; an `after` that gives none is dropped, and the command's answer goes with a line that says so. `answered` has the deadline again, and more when it asks with `kit.more`; cut short, the answer goes without it, and the session's next command waits for it to end rather than run beside it.
 - The wait in line and the wait for a seat share one `waitSeconds`. The wait for the session's own set-up and earlier command has a `waitSeconds` of its own. A command still waiting then exits 3 and does not run later. One whose client has gone does not run either. A new session whose set-up outlasts that wait is closed when the set-up ends, so it holds no profile.
 - `open` waits for what the page fetches and draws as it loads, 3 s at most, and the settle after an action also waits for a request the page starts a moment later. So a fixed `wait` after `open` or `click` is rarely needed.
@@ -23,8 +25,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Concurrent closes let the last browser finish shutting down.
+- Piped replies preserve large snapshots and UTF-8 characters split across reads.
+- A failed status probe leaves the server socket intact.
 - Help directly after a command prints the guide without starting a browser or running the command.
-
 - `fill`, `type` and `select` took 8 s on a page that had taken away a field filled earlier: the receipt waited for the missing field. Now only fields still on the page are looked at.
 - A receipt reads the field back before it reads the page, and gives the page 4 s, so a slow page still gets "reads …". A page read that ends after its time is not kept.
 - A parked session's cookies and storage outlast any number of idle stops, not one.
