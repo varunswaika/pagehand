@@ -754,6 +754,9 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       // The next in line starts on an empty tab, so the tab is emptied before the turn passes.
       if (s && solo && line.length) await blank()
       if (s) await end(s)
+      // Another close may have started shutdown while this tab was closing.
+      // Only its reply can quit the server, after the backend has finished.
+      if (ending) return noted({ code: 0, out: `✓ Closed ${name}` })
       if (sessions.size)
         return noted({ code: 0, out: `✓ Closed ${name}. Still on ${profile}: ${[...sessions.keys()].join(", ")}` })
       if (line.length) return noted({ code: 0, out: `✓ Closed ${name}. Next on ${profile}: ${line[0]}` })

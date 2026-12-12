@@ -87,6 +87,7 @@ async function start(profile: string, show: boolean): Promise<string> {
   const log = fs.openSync(logOf(profile), "a", 0o600)
   const child = spawn(process.execPath, [CLI, "__serve", profile, show ? "show" : ""], {
     detached: true,
+    env: { ...process.env, BW_SESSION: undefined },
     stdio: ["ignore", log, log],
   })
   child.unref()
@@ -174,7 +175,11 @@ export async function send(o: Run): Promise<Reply> {
     ads: o.ads,
     show: o.show,
     vault: o.vault,
-    bwSession: process.env.BW_SESSION,
+    // Only this request can use the client's temporary Bitwarden session.
+    bwSession:
+      /^(signin|passkey)$/.test(o.args[0]) && (o.vault || loadConfig().vault) === "bw"
+        ? process.env.BW_SESSION
+        : undefined,
   }
   const closing = /^(close|done|stop)$/.test(o.args[0])
   let note = "",

@@ -116,3 +116,36 @@ test("the CLI drains large UTF-8 replies to a pipe", async (t) => {
   assert.equal(stdout.length, out.length + 1)
   assert.equal(stdout, out + "\n")
 })
+
+test("only an explicit or configured bw operation receives a session", async (t) => {
+  const previous = process.env.BW_SESSION
+  process.env.BW_SESSION = "fixture-only"
+  t.after(() => {
+    if (previous === undefined) delete process.env.BW_SESSION
+    else process.env.BW_SESSION = previous
+  })
+  const seen: boolean[] = []
+  const server = net.createServer((c) =>
+    c.once("data", (d) => {
+      seen.push(JSON.parse(d.toString()).bwSession === "fixture-only")
+      c.end('{"code":0,"out":"ok"}')
+    }),
+  )
+  server.listen(sock)
+  await once(server, "listening")
+  t.after(() => server.close())
+  for (const [cmd, vault] of [
+    ["open", "bw"],
+    ["signin", "rbw"],
+    ["passkey", "bw"],
+  ] as const)
+    await send({ profile: "fresh", session: "test", args: [cmd], vault, human: false, show: false })
+  fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ vault: "bw" }))
+  try {
+    await run("passkey")
+    await run("snapshot")
+  } finally {
+    fs.rmSync(path.join(home, "config.json"))
+  }
+  assert.deepEqual(seen, [false, false, true, true, false])
+})
