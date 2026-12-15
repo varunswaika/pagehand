@@ -31,8 +31,8 @@ export interface Home {
   /** The environment its commands run in. */
   env: NodeJS.ProcessEnv
   run: (...args: string[]) => Promise<Ran>
-  /** Sets the fake vault's items, and whether it is locked. */
-  vault: (items: any[], locked?: boolean) => void
+  /** Sets the fake vault's items, whether it is locked, and a BW_SESSION it requires. */
+  vault: (items: any[], locked?: boolean, session?: string) => void
   end: () => Promise<void>
 }
 
@@ -73,7 +73,8 @@ export function home(config: Record<string, unknown> = {}, env: Record<string, s
     dir,
     env: full,
     run,
-    vault: (items, locked = false) => fs.writeFileSync(vaultFile, JSON.stringify({ items, locked }), { mode: 0o600 }),
+    vault: (items, locked = false, session = "") =>
+      fs.writeFileSync(vaultFile, JSON.stringify({ items, locked, session }), { mode: 0o600 }),
     async end() {
       // Each server holds its pid in its start lock. SIGTERM stops its browser.
       const runDir = path.join(dir, "run")

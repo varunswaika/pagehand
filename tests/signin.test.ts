@@ -129,6 +129,26 @@ test("an unknown profile fails at once, naming near ones", async () => {
   assert.match(r.err, /No profile named key-sites\. Near: key-site/)
 })
 
+test("passkeys with rbw use the client's BW_SESSION", async () => {
+  s.state.signedIn = s.state.keyed = false
+  const before = s.seen.length
+  h.vault(s.items, false, "test-bw-session")
+  const was = h.env.BW_SESSION
+  h.env.BW_SESSION = "test-bw-session"
+  try {
+    const r = await h.run("--profile", "key-site", "signin", "Key site", s.url + "/pk/login")
+    assert.equal(r.code, 0, r.all)
+    assert.match(r.out, /✓ signed in: Key site/)
+    assert.equal(s.seen[before], "good")
+    clean(r.all)
+  } finally {
+    if (was === undefined) delete h.env.BW_SESSION
+    else h.env.BW_SESSION = was
+    h.vault(s.items)
+    await h.run("--profile", "key-site", "close")
+  }
+})
+
 test("no secret reached the logs", () => {
   const run = path.join(h.dir, "run")
   for (const f of fs.readdirSync(run).filter((f) => f.endsWith(".log")))

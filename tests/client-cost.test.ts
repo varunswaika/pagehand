@@ -117,7 +117,7 @@ test("the CLI drains large UTF-8 replies to a pipe", async (t) => {
   assert.equal(stdout, out + "\n")
 })
 
-test("only an explicit or configured bw operation receives a session", async (t) => {
+test("signin and passkey receive the client's bw session; other commands do not", async (t) => {
   const previous = process.env.BW_SESSION
   process.env.BW_SESSION = "fixture-only"
   t.after(() => {
@@ -147,5 +147,5 @@ test("only an explicit or configured bw operation receives a session", async (t)
   } finally {
     fs.rmSync(path.join(home, "config.json"))
   }
-  assert.deepEqual(seen, [false, false, true, true, false])
+  assert.deepEqual(seen, [false, true, true, true, false])
 })

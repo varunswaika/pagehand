@@ -3,9 +3,14 @@
 import fs from "node:fs"
 
 const [which, ...args] = process.argv.slice(2)
-const { items = [], locked = false } = JSON.parse(fs.readFileSync(process.env.FAKE_VAULT!, "utf8")) as {
+const {
+  items = [],
+  locked = false,
+  session = "",
+} = JSON.parse(fs.readFileSync(process.env.FAKE_VAULT!, "utf8")) as {
   items: any[]
   locked: boolean
+  session?: string
 }
 const byId = (id: string) => items.find((i) => i.id === id || i.name === id)
 const say = (x: unknown) => process.stdout.write(typeof x === "string" ? x + "\n" : JSON.stringify(x))
@@ -16,8 +21,8 @@ const no = (msg: string) => {
 
 if (which === "bw") {
   const [a, b, id] = args
-  if (a === "status") say({ status: locked ? "locked" : "unlocked" })
-  else if (locked) no("Vault is locked.")
+  if (a === "status") say({ status: locked || (session && process.env.BW_SESSION !== session) ? "locked" : "unlocked" })
+  else if (locked || (session && process.env.BW_SESSION !== session)) no("Vault is locked.")
   else if (a === "list" && b === "items") say(items)
   else if (a === "get" && b === "item") say(byId(id) || no("Not found."))
   else if (a === "get" && b === "totp") say(byId(id)?.login?.totp ? "123456" : no("No TOTP."))

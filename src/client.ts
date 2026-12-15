@@ -175,11 +175,8 @@ export async function send(o: Run): Promise<Reply> {
     ads: o.ads,
     show: o.show,
     vault: o.vault,
-    // Only this request can use the client's temporary Bitwarden session.
-    bwSession:
-      /^(signin|passkey)$/.test(o.args[0]) && (o.vault || loadConfig().vault) === "bw"
-        ? process.env.BW_SESSION
-        : undefined,
+    // Only this request can use the client's temporary Bitwarden session: bw for reads, and rbw's passkeys through bw.
+    bwSession: /^(signin|passkey)$/.test(o.args[0]) ? process.env.BW_SESSION : undefined,
   }
   const closing = /^(close|done|stop)$/.test(o.args[0])
   let note = "",
