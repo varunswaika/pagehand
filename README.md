@@ -8,7 +8,7 @@ A browser command for AI agents and scripts: one command drives a real Chromium,
 - **Profiles that stay signed in.** `--profile mail` keeps its cookies. Several sessions drive a profile at once, each in its own window and tabs; a sign-in to a site waits while another session signs in to the same site. Set `oneDriver` for one session at a time, with the rest in line. Without a profile, each `--session` gets its own cookies.
 - **Vault sign-in.** `signin "Mail"` reads the login from Bitwarden inside the driver: password, authenticator code or passkey. None of them reach the agent, and password fields read `••••` in every answer.
 - **Each action says what came of it.** A fill is read back, and a click lists what changed and names any dialog, new tab or download. `get markdown`, `get table` and `get list` read a page without `eval`.
-- **It stops when a site pushes back.** A 429, a challenge page or "unusual activity" ends the session with exit code 5 and says what it saw.
+- **It stops when a site pushes back.** A 429, a challenge page or "unusual activity" ends the command with exit code 5 and says what it saw; the session then only reads pages until you close it.
 - **It cleans up.** An idle browser stops after 10 minutes, and one past its memory limit is stopped and reported. `--human` moves and types at a person's pace.
 
 ## Install
@@ -42,7 +42,7 @@ pagehand signin https://mail.example.com  # finds the item, and its profile, by 
 pagehand --profile mail open mail.example.com
 ```
 
-It fills the username and password, then the authenticator code or the passkey (passkeys need `bw`). When a step needs a person, such as an SMS or a captcha, it stops and says so. `passkey "Mail"` lends the passkey for one request, such as confirming a settings change. [SECURITY.md](SECURITY.md) says what this does and does not protect.
+It fills the username and password, then the authenticator code or the passkey (passkeys need `bw`). When a step needs a person, such as an SMS or a captcha, it stops and says so. `passkey "Mail"` lends the passkey for one request, such as confirming a settings change. [SECURITY.md](https://github.com/varunswaika/pagehand/blob/main/SECURITY.md) says what this does and does not protect.
 
 Settings go in `$XDG_CONFIG_HOME/pagehand/config.json`, all optional: `vault`, `idleMinutes` (10), `memoryMB` (3072), `sessions` (12), `oneDriver` (false), `waitSeconds` (90), `abandonMinutes` (3), `deadlineSeconds` (60) and `executablePath`. `pagehand stats` sums a run log in `$XDG_STATE_HOME/pagehand/runs`: profile and session names, verbs, exit codes and times, never arguments, kept 90 days.
 
@@ -63,4 +63,4 @@ npm install && npx playwright install chromium
 make check      # types, lint, tests and the build
 ```
 
-The tests drive a fake local site, a fake vault and a throwaway passkey, and never touch your real profiles. See [CONTRIBUTING.md](CONTRIBUTING.md). MIT licence.
+The tests drive a fake local site, a fake vault and a throwaway passkey, and never touch your real profiles. See [CONTRIBUTING.md](https://github.com/varunswaika/pagehand/blob/main/CONTRIBUTING.md). Releases: [CHANGELOG.md](https://github.com/varunswaika/pagehand/blob/main/CHANGELOG.md). MIT licence.
