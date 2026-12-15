@@ -2,6 +2,12 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-16
+
+### Fixed
+
+- `signin` and `passkey` requests send the client's `BW_SESSION` with the default `rbw` vault as well as `bw`, so passkeys that `rbw` reads through `bw` work without `--vault bw`.
+
 ## [0.4.0] - 2026-12-12
 
 ### Added
