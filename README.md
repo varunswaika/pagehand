@@ -17,7 +17,7 @@ You need Node 22.18 or newer, on Linux or macOS.
 
 ```sh
 npm i -g pagehand
-npx playwright install chromium
+npx playwright@1.65.1 install chromium
 ```
 
 ## Quick start
