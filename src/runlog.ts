@@ -170,11 +170,12 @@ export function stats(days = 7): string {
   const sizes = got(rows.map((r) => r.out)),
     mem = got(rows.map((r) => r.mem))
   if (sizes.length) out.push(`Answers: ${sizes.reduce((a, b) => a + b, 0)} bytes in ${sizes.length} commands.`)
+  const most = (ns: number[]) => ns.reduce((a, b) => (b > a ? b : a), 0)
   if (starts.length)
     out.push(
-      `Starts: ${starts.length} commands waited for the browser, middle ${middle(starts)} ms, most ${Math.max(...starts)} ms.`,
+      `Starts: ${starts.length} commands waited for the browser, middle ${middle(starts)} ms, most ${most(starts)} ms.`,
     )
-  if (mem.length) out.push(`Memory: middle ${middle(mem)} MB, most ${Math.max(...mem)} MB.`)
+  if (mem.length) out.push(`Memory: middle ${middle(mem)} MB, most ${most(mem)} MB.`)
   if (events.size)
     out.push(
       "Events: " +

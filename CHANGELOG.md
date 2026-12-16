@@ -2,6 +2,22 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.2] - 2026-12-16
+
+### Added
+
+- Sign-in fills split one-time-code boxes, ignores phone fields, replaces a stale prefilled username, and reads TOTP secrets from `otpauth://` notes when no authenticator field exists.
+
+### Changed
+
+- Faster human pacing: shorter settle, reach, press and typing pauses.
+- Faster browser stop and start polling.
+
+### Fixed
+
+- `eval --main` runs among the page's scripts with patchright 1.66 and newer as well as Playwright.
+- `stats` handles long run logs without a call stack overflow.
+
 ## [0.4.1] - 2026-12-16
 
 ### Fixed

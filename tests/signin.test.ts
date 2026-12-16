@@ -5,7 +5,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import { home, type Home } from "./helpers.ts"
-import { PASSWORD, site, type Site } from "./site.ts"
+import { PASSWORD, USER, site, type Site } from "./site.ts"
 
 let h: Home, s: Site
 before(async () => {
@@ -114,6 +114,30 @@ test("signin <url>: the item by the site, the profile its own; several items nee
   const held = JSON.parse(fs.readFileSync(path.join(h.dir, "profiles", ".vault-items.json"), "utf8"))
   assert.deepEqual(Object.keys(held).sort(), ["code", "key-site"])
   assert.ok(!JSON.stringify(held).includes(PASSWORD))
+})
+
+test("signin fills split one-time-code boxes", async () => {
+  const extra = {
+    id: "44444444-4444-4444-8444-444444444444",
+    name: "Split site",
+    type: 1,
+    login: {
+      username: USER,
+      password: PASSWORD,
+      totp: "otpauth://totp/test?secret=ABC",
+      uris: [{ uri: s.url + "/split-otp" }],
+    },
+  }
+  h.vault([...s.items, extra])
+  try {
+    const r = await h.run("--profile", "code", "signin", "Split site", s.url + "/split-otp")
+    assert.equal(r.code, 0, r.all)
+    assert.match(r.out, /✓ signed in: Split site/)
+    clean(r.all)
+  } finally {
+    await h.run("--profile", "code", "close")
+    h.vault(s.items)
+  }
 })
 
 test("a sign-in that did not happen does not exit 0: not found is 2", async () => {

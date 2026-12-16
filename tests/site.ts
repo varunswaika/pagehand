@@ -323,6 +323,16 @@ async function key() {
               `<form method=post><label>Code from your authenticator <input name=otp autocomplete=one-time-code inputmode=numeric></label><button>Verify</button></form>`,
             ),
           )
+        case "/split-otp":
+          return send(
+            200,
+            page(
+              "Two-step",
+              `<form onsubmit="event.preventDefault(); const v=[...document.querySelectorAll('input[maxlength]')].map(e=>e.value).join(''); document.body.innerHTML = v === '${CODE}' ? '<h1>Welcome</h1><p>Signed in as ${USER}.</p>' : '<p role=alert>Wrong code.</p>'"><label>Verification code <span>
+               ${[...CODE].map((_, i) => `<input maxlength=1 aria-label="digit ${i + 1}">`).join("")}
+               </span></label><button>Verify</button></form>`,
+            ),
+          )
         case "/home":
           return send(
             200,

@@ -82,7 +82,7 @@ export async function settle(s: Pointer, p: Page): Promise<void> {
   const mine = addon.human?.settle
   if (mine) return mine(s, p)
   const v = await view(p)
-  await pause(rnd(1200, 3500))
+  await pause(rnd(600, 1800))
   await glide(s, p, rnd(v.width * 0.3, v.width * 0.7), rnd(v.height * 0.3, v.height * 0.7)).catch(() => {})
 }
 
@@ -121,7 +121,7 @@ export async function reach(s: Pointer, el: Locator, path?: Path): Promise<Point
     was = mid
     await wheel(s, p, 0, Math.sign(mid - v.height / 2) * Math.min(Math.abs(mid - v.height / 2), rnd(120, 260)))
   }
-  await pause(rnd(400, 1500))
+  await pause(rnd(200, 800))
   going(turn)
   const b = await el.boundingBox()
   if (!b) return null
@@ -137,7 +137,7 @@ export async function press(s: Pointer, el: Locator, t: { timeout: number }, pat
   if (mine) return mine(s, el, t, path)
   const turn = s.turn
   const at = await reach(s, el, path)
-  await pause(rnd(60, 220))
+  await pause(rnd(50, 160))
   going(turn)
   await el.click({ ...t, delay: rnd(40, 120), ...(at ? { position: at } : {}) })
 }
@@ -182,10 +182,10 @@ export async function keys(
     going(turn)
     await p.keyboard.type(ch)
     await pause(
-      rnd(45, 150) +
-        (ch === " " && Math.random() < 0.2 ? rnd(100, 350) : 0) +
-        (/[.,!?]/.test(ch) ? rnd(200, 600) : 0) +
-        (Math.random() < 0.03 ? rnd(500, 1300) : 0),
+      rnd(30, 95) +
+        (ch === " " && Math.random() < 0.2 ? rnd(60, 220) : 0) +
+        (/[.,!?]/.test(ch) ? rnd(120, 380) : 0) +
+        (Math.random() < 0.03 ? rnd(300, 900) : 0),
     )
   }
 }

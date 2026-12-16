@@ -15,7 +15,7 @@ import { fit } from "../src/forms.ts"
 import { nearVerb } from "../src/runlog.ts"
 import { diffLines, isRef, parse, show } from "../src/snapshot.ts"
 import { bare } from "../src/watch.ts"
-import { pick, type Item } from "../src/vault.ts"
+import { codeFromNotes, pick, type Item } from "../src/vault.ts"
 import { broken, warning } from "../src/warn.ts"
 
 test("mask hides long values anywhere, short ones only as a field's value", () => {
@@ -277,6 +277,15 @@ test("the run log names an add-on's verbs and other names, and classes its wordi
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test("a TOTP in notes uses the standard vector and ignores lines without one", () => {
+  assert.equal(
+    codeFromNotes("first line\notpauth://totp/Test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8", 59000),
+    "94287082",
+  )
+  assert.equal(codeFromNotes("no authenticator here"), "")
+  assert.equal(codeFromNotes("otpauth://totp/Test?secret=not-base32!"), "")
 })
 
 test("broken names an app's error or not-found state, and leaves a real page alone", () => {

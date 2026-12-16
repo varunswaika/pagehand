@@ -82,7 +82,7 @@ export async function clear(unit: string, dir: string): Promise<number> {
       systemctl("show", `${unit}.service`, "-p", "ActiveState", "--value"),
     )
   const gone = async () => {
-    for (let i = 0; i < 20 && up(); i++) await pause(250)
+    for (let i = 0; i < 100 && up(); i++) await pause(50)
     return !up()
   }
   for (const u of units) systemctl("stop", "--no-block", u)
@@ -151,13 +151,13 @@ export async function launch(o: Launch) {
 /** The DevTools port of the browser on the folder, once it is up; "" after `ms`. */
 export async function devtoolsPort(dir: string, ms = 30000): Promise<string> {
   for (const end = Date.now() + ms; Date.now() < end;) {
-    await pause(250)
     try {
       const port = fs.readFileSync(path.join(dir, "DevToolsActivePort"), "utf8").split("\n")[0]
       if (port) return port
     } catch {
       /* not yet */
     }
+    await pause(25)
   }
   return ""
 }

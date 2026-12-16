@@ -100,15 +100,39 @@ async function steps(c: Ctx, w: WebAuthn | null, name?: string, url?: string): P
   }
   const look = async () => {
     const pass = await visible(["input[type=password]"])
-    const otp = await visible([
+    let otp = await visible([
       "input[autocomplete=one-time-code]",
       "input[name*=otp i]",
       "input[id*=otp i]",
       "input[name*=totp i]",
       "input[name*=code i]:not([type=hidden])",
       "input[id*=code i]:not([type=hidden])",
-      "input[inputmode=numeric]",
+      "input[inputmode=numeric]:not([type=tel]):not([autocomplete*=tel]):not([name*=phone i]):not([id*=phone i]):not([name*=mobile i]):not([id*=mobile i])",
     ])
+    const split = !pass
+      ? await p
+          .locator('input[maxlength="1"]:visible')
+          .all()
+          .catch(() => [])
+      : []
+    let otpSplit: Locator[] = []
+    if (split.length >= 2 && split.length <= 8) {
+      const labels = await Promise.all(
+        split.map((l) =>
+          l
+            .evaluate((e) => {
+              const el = e as HTMLInputElement
+              return `${el.getAttribute("name") || ""} ${el.id} ${el.getAttribute("aria-label") || ""} ${el.labels?.[0]?.innerText || ""}`
+            })
+            .catch(() => ""),
+        ),
+      )
+      const body = await p.evaluate(() => (document.body?.innerText || "").slice(0, 400)).catch(() => "")
+      if (/otp|one[- ]time|verification|code/i.test(labels.join(" ") + " " + body)) {
+        otpSplit = split
+        otp = split[0]
+      }
+    }
     const field = await visible([
       "input[autocomplete=username]",
       "input[type=email]",
@@ -122,7 +146,7 @@ async function steps(c: Ctx, w: WebAuthn | null, name?: string, url?: string): P
       ...(pass ? ["form:has(input[type=password]) input[type=text]"] : []),
     ])
     const text = await p.evaluate(() => (document.body?.innerText || "").slice(0, 4000)).catch(() => "")
-    return { pass, otp, field, text }
+    return { pass, otp, otpSplit, field, text }
   }
   const blocked = async () => {
     const seen = warning(await lookWarn(p))
@@ -209,10 +233,17 @@ async function steps(c: Ctx, w: WebAuthn | null, name?: string, url?: string): P
           return `✗ needs a person: ${said} asks for ${need ? need[1] : "a code"}, and the vault item has no authenticator key.`
         code = await c.vault.code(it.id)
         if (!/^\d{6,8}$/.test(code)) return `✗ could not make an authenticator code for "${it.name}".`
-        await put(v.otp, code)
-        typed++
-        codeIn = true
-        await submit(v.otp)
+        if (v.otpSplit.length) {
+          for (let i = 0; i < v.otpSplit.length && i < code.length; i++) await keys(s, v.otpSplit[i], code[i], true, t)
+          typed++
+          codeIn = true
+          if (await v.otpSplit[0].isVisible().catch(() => false)) await submit(v.otpSplit[0])
+        } else {
+          await put(v.otp, code)
+          typed++
+          codeIn = true
+          await submit(v.otp)
+        }
       } else if (v.pass) {
         if (pwIn) {
           const said2 = await p
@@ -224,7 +255,7 @@ async function steps(c: Ctx, w: WebAuthn | null, name?: string, url?: string): P
           )
         }
         if (!pw) return `✗ "${it.name}" has no password in the vault.`
-        if (v.field && !(await v.field.inputValue().catch(() => ""))) await put(v.field, user)
+        if (v.field && (await v.field.inputValue().catch(() => "")) !== user) await put(v.field, user)
         await put(v.pass, pw)
         typed++
         pwIn = true

@@ -1,6 +1,7 @@
 // The vault: where sign-ins come from. Two adapters, one shape. rbw (the unofficial Bitwarden client, with an agent
 // that keeps the vault unlocked) and bw (Bitwarden's own CLI, unlocked with BW_SESSION). Every value is read from the
 // command's output into this process's memory: never argv, never a file, never the log.
+import crypto from "node:crypto"
 import { execFile } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
@@ -52,6 +53,39 @@ function run(cmd: string, args: string[], env: NodeJS.ProcessEnv): Promise<Ran> 
 }
 
 const uriOf = (u: any): string => (typeof u === "string" ? u : u?.uri || "")
+const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+export function codeFromNotes(notes: unknown, now = Date.now()): string {
+  const line = String(notes || "")
+    .split("\n")
+    .map((l) => l.trim())
+    .find((l) => /^otpauth:\/\//i.test(l))
+  if (!line) return ""
+  let u: URL
+  try {
+    u = new URL(line)
+  } catch {
+    return ""
+  }
+  const secret = (u.searchParams.get("secret") || "").replace(/[\s=]/g, "").toUpperCase()
+  if (!secret) return ""
+  let bits = ""
+  for (const ch of secret) {
+    const i = B32.indexOf(ch)
+    if (i < 0) return ""
+    bits += i.toString(2).padStart(5, "0")
+  }
+  const bytes: number[] = []
+  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2))
+  const digits = Number(u.searchParams.get("digits") || 6),
+    period = Number(u.searchParams.get("period") || 30)
+  const alg = (u.searchParams.get("algorithm") || "sha1").toLowerCase()
+  const ctr = Buffer.alloc(8)
+  ctr.writeUInt32BE(Math.floor(now / 1000 / period), 4)
+  const d = crypto.createHmac(alg, Buffer.from(bytes)).update(ctr).digest(),
+    o = d[d.length - 1] & 15
+  const n = ((d[o] & 127) << 24) | (d[o + 1] << 16) | (d[o + 2] << 8) | d[o + 3]
+  return String(n % 10 ** digits).padStart(digits, "0")
+}
 
 export function bw(env: NodeJS.ProcessEnv = process.env): Vault {
   const item = async (id: string) => {
@@ -85,11 +119,18 @@ export function bw(env: NodeJS.ProcessEnv = process.env): Vault {
       }))
     },
     async login(id) {
-      const l = (await item(id)).login || {}
-      return { username: l.username || "", password: l.password || "", totp: !!l.totp }
+      const o = await item(id)
+      const l = o.login || {}
+      return { username: l.username || "", password: l.password || "", totp: !!l.totp || !!codeFromNotes(o.notes) }
     },
     async code(id) {
-      return (await run("bw", ["get", "totp", id], env)).out.trim()
+      const r = (await run("bw", ["get", "totp", id], env)).out.trim()
+      if (r) return r
+      try {
+        return codeFromNotes((await item(id)).notes)
+      } catch {
+        return ""
+      }
     },
     async passkeys(id) {
       return (await item(id)).login?.fido2Credentials || []
@@ -117,10 +158,18 @@ export function rbw(env: NodeJS.ProcessEnv = process.env): Vault {
       const r = await run("rbw", ["get", "--raw", id], env)
       if (r.code) throw new Error("rbw could not read the item")
       const d = JSON.parse(r.out).data || {}
-      return { username: d.username || "", password: d.password || "", totp: !!d.totp }
+      return { username: d.username || "", password: d.password || "", totp: !!d.totp || !!codeFromNotes(d.notes) }
     },
     async code(id) {
-      return (await run("rbw", ["code", id], env)).out.trim()
+      const r = (await run("rbw", ["code", id], env)).out.trim()
+      if (r) return r
+      const g = await run("rbw", ["get", "--raw", id], env)
+      if (g.code) return ""
+      try {
+        return codeFromNotes(JSON.parse(g.out).data?.notes)
+      } catch {
+        return ""
+      }
     },
     // rbw does not read passkeys, so they come from bw, which must be unlocked too.
     async passkeys(id) {
