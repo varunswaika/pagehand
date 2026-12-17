@@ -84,6 +84,35 @@ const WRITES = /^(fill|type|select|check|uncheck|fill-form|upload|press|key|sign
 
 const ms = (name: string, fallback: number) => Number(process.env[name]) || fallback
 
+// A temporary viewport for --widths that leaves no emulation behind. Playwright's setViewportSize makes the page's
+// screen the viewport size and cannot be undone, so a real-window browser would keep screen 1440x900 for the session.
+const viewSessions = new WeakMap<Page, any>()
+async function viewSession(p: Page) {
+  let c = viewSessions.get(p)
+  if (!c) {
+    c = await p.context().newCDPSession(p)
+    viewSessions.set(p, c)
+  }
+  return c
+}
+async function setView(p: Page, width: number, height: number, scale = 1) {
+  await (
+    await viewSession(p)
+  ).send("Emulation.setDeviceMetricsOverride", {
+    mobile: false,
+    width,
+    height,
+    screenWidth: width,
+    screenHeight: height,
+    deviceScaleFactor: scale || 1,
+    screenOrientation: { angle: 0, type: "landscapePrimary" },
+    dontSetVisibleSize: false,
+  })
+}
+async function clearView(p: Page) {
+  await (await viewSession(p)).send("Emulation.clearDeviceMetricsOverride")
+}
+
 /** What a launcher passes to serve: the socket's name when it is not the profile's, and values for its add-on. */
 export interface ServeOptions {
   tag?: string
@@ -1745,17 +1774,20 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
         if (rest.some((x) => /^(--annotate|-a)$/.test(x))) return annotate(s, p, to)
         if (widths) {
           const full = rest.some((x) => /^(--full|-f)$/.test(x)),
-            lines: string[] = []
+            lines: string[] = [],
+            emulated = !!p.viewportSize(),
+            resize = (w: number, h: number) =>
+              emulated ? p.setViewportSize({ width: w, height: h }) : setView(p, w, h, s.view.scale)
           try {
             for (const size of widths.split(",")) {
               const [width, h] = size.split("x").map(Number),
                 height = h || (width < 700 ? 844 : 900),
                 at = to.replace(/(\.\w+)$/, `-${size}$1`)
-              await p.setViewportSize({ width, height })
+              await resize(width, height)
               // A browser that shows scrollbars lays a page out narrower than its window. The window grows by the
               // bar, so the page is laid out at the width named, as on a phone, and the picture is that wide.
               const bar = await p.evaluate(() => innerWidth - document.documentElement.clientWidth).catch(() => 0)
-              if (bar > 0) await p.setViewportSize({ width: width + bar, height })
+              if (bar > 0) await resize(width + bar, height)
               const moving = await steady(p, full ? 8000 : 5000)
               const note = await shoot(p, () =>
                 p.screenshot({
@@ -1770,7 +1802,8 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
               )
             }
           } finally {
-            await p.setViewportSize({ width: s.view.width, height: s.view.height }).catch(() => {})
+            if (emulated) await p.setViewportSize({ width: s.view.width, height: s.view.height }).catch(() => {})
+            else await clearView(p).catch(() => {})
           }
           const it = await about(p)
           return `${lines.join("\n")}\n  "${it.title}" at ${p.url()}${it.line.replace(/^\n {2}/, " · ")}`
@@ -1793,7 +1826,10 @@ export async function serve(profile: string, show: boolean, o: ServeOptions = {}
       }
       case "download": {
         const l = await find(s, p, rest[0])
-        const [got] = await Promise.all([p.waitForEvent("download", { timeout: 30000 }), l.click(t)])
+        const [got] = await Promise.all([
+          p.waitForEvent("download", { timeout: 30000 }),
+          s.human ? press(s, l, t) : l.click(t),
+        ])
         const to = file(rest[1] || got.suggestedFilename())
         await got.saveAs(to)
         return `✓ Saved to ${to}`

@@ -3,6 +3,7 @@
 // the browser one machine's own (its flags, the unit's limits, the environment) comes from the caller.
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
+import net from "node:net"
 import path from "node:path"
 import { pause } from "./human.ts"
 
@@ -119,6 +120,22 @@ export interface Launch {
   prepare?: () => void
 }
 
+/** A free loopback port, not 0: Chrome marks a browser driven over port 0 or a pipe as automated. */
+async function freeLoopbackPort(): Promise<number> {
+  for (let i = 0; i < 20; i++) {
+    const port = await new Promise<number>((ok) => {
+      const s = net.createServer()
+      s.on("error", () => ok(0))
+      s.listen(0, "127.0.0.1", () => {
+        const p = (s.address() as net.AddressInfo).port
+        s.close(() => ok(p))
+      })
+    })
+    if (port > 0) return port
+  }
+  return 0
+}
+
 /** Starts Chromium in its unit, first stopping any still on the folder. Throws when it will not start. */
 export async function launch(o: Launch) {
   const left = await clear(o.unit, o.dir)
@@ -127,9 +144,10 @@ export async function launch(o: Launch) {
   fs.mkdirSync(o.dir, { recursive: true, mode: 0o700 })
   // With their browser gone, its lock files would only make the next one think the folder is in use.
   for (const f of fs.readdirSync(o.dir))
-    if (/^Singleton|^DevToolsActivePort$/.test(f)) fs.rmSync(path.join(o.dir, f), { force: true })
+    if (/^Singleton|^DevToolsActivePort$|^\.devtools-port$/.test(f)) fs.rmSync(path.join(o.dir, f), { force: true })
   o.prepare?.()
-  const flags = [`--user-data-dir=${o.dir}`, "--remote-debugging-port=0", ...(o.flags || [])]
+  const port = await freeLoopbackPort()
+  const flags = [`--user-data-dir=${o.dir}`, `--remote-debugging-port=${port || 1}`, ...(o.flags || [])]
   const r = spawnSync(
     "systemd-run",
     [
@@ -146,6 +164,8 @@ export async function launch(o: Launch) {
     { encoding: "utf8" },
   )
   if (r.status) throw new Error(`Chromium would not start: ${(r.stderr || r.error?.message || "").trim()}`)
+  // A fixed port leaves no DevToolsActivePort file behind, so keep the chosen one beside it.
+  if (port) fs.writeFileSync(path.join(o.dir, ".devtools-port"), String(port), { mode: 0o600 })
 }
 
 /** The DevTools port of the browser on the folder, once it is up; "" after `ms`. */
@@ -154,6 +174,18 @@ export async function devtoolsPort(dir: string, ms = 30000): Promise<string> {
     try {
       const port = fs.readFileSync(path.join(dir, "DevToolsActivePort"), "utf8").split("\n")[0]
       if (port) return port
+    } catch {
+      /* not yet */
+    }
+    try {
+      const port = fs.readFileSync(path.join(dir, ".devtools-port"), "utf8").trim()
+      if (
+        port &&
+        (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(500) })
+          .then((r) => r.ok)
+          .catch(() => false))
+      )
+        return port
     } catch {
       /* not yet */
     }

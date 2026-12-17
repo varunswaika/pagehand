@@ -1,6 +1,6 @@
 // Choosing from a dropdown, native or custom, and filling many fields at once.
 import type { ElementHandle, Locator, Page } from "playwright"
-import { glide, going, keys, pause, press, rnd } from "./human.ts"
+import { glide, going, keys, pause, press, pressAt, rnd } from "./human.ts"
 import { again, docOf, find, quiet, reads, remember, shows } from "./look.ts"
 import type { Session } from "./session.ts"
 import { isRef } from "./snapshot.ts"
@@ -239,8 +239,12 @@ export async function choose(s: Session, p: Page, l: Locator, want: string, t: T
   if (s.human) {
     const b = await h.boundingBox()
     if (b) {
-      await glide(s, p, b.x + b.width * rnd(0.3, 0.7), b.y + b.height * rnd(0.3, 0.7))
+      const x = b.x + b.width * rnd(0.3, 0.7),
+        y = b.y + b.height * rnd(0.3, 0.7)
+      await glide(s, p, x, y)
       await pause(rnd(150, 500))
+      await pressAt(s, p, x, y)
+      return texts[i]
     }
   }
   await h.click(t)

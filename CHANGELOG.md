@@ -2,6 +2,14 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `screenshot --widths` on a real-window browser puts the real window and screen back instead of leaving the screen at the last width.
+- Chromium started in a systemd unit uses a free non-zero DevTools port on loopback, so Chrome does not mark the browser automated.
+- `--human` clicks a chosen custom-dropdown option and a download link through the human input path.
+
 ## [0.4.2] - 2026-12-16
 
 ### Added
