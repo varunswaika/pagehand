@@ -34,7 +34,7 @@ Run `pagehand help` for every command and the exit codes. A script that drives i
 
 ## Sign in from your vault
 
-Unlock [rbw](https://github.com/doy/rbw) (`rbw unlock`, the default) or the official [bw](https://bitwarden.com/help/cli/) (`export BW_SESSION="$(bw unlock --raw)"`, then pass `--vault bw`). Then name the vault item:
+One client is enough. For passwords and authenticator codes, unlock [rbw](https://github.com/doy/rbw) (`rbw unlock`, the default) or use the official [bw](https://bitwarden.com/help/cli/) (`export BW_SESSION="$(bw unlock --raw)"`, then pass `--vault bw`). For passkeys, choose `bw`. Then name the vault item:
 
 ```sh
 pagehand --profile mail signin "Mail"      # or add the sign-in page's address

@@ -7,7 +7,7 @@ import { atRest } from "./look.ts"
 import { hide } from "./mask.ts"
 import { keys, pause, press, rnd, type Pointer } from "./human.ts"
 import { attach, detach, lend, type WebAuthn } from "./passkey.ts"
-import { hold, hostOf, pick, type Item, type Vault } from "./vault.ts"
+import { hold, hostOf, isPasskeySettings, pick, type Item, type Vault } from "./vault.ts"
 import { look as lookWarn, warning } from "./warn.ts"
 
 const PERSON: [RegExp, string][] = [
@@ -211,7 +211,9 @@ async function steps(c: Ctx, w: WebAuthn | null, name?: string, url?: string): P
       const stop = await blocked()
       if (stop) return stop
       const v = await look()
-      const need = PERSON.find(([rx]) => rx.test(v.text))
+      const need = PERSON.find(
+        ([rx, kind]) => rx.test(v.text) && !(pwIn && kind === "a passkey" && isPasskeySettings(v.text)),
+      )
       // A passkey step: no password box, and no box the item can fill.
       const key =
         need &&

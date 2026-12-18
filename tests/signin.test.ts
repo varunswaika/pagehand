@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
 import { after, before, test } from "node:test"
+import { isPasskeySettings } from "../src/vault.ts"
 import { home, type Home } from "./helpers.ts"
 import { PASSWORD, USER, site, type Site } from "./site.ts"
 
@@ -138,6 +139,21 @@ test("signin fills split one-time-code boxes", async () => {
     await h.run("--profile", "code", "close")
     h.vault(s.items)
   }
+})
+
+test("a verification prompt still counts on the settings page", () => {
+  const settings = "Passkeys and security keys\nCreate a passkey"
+  assert.equal(isPasskeySettings(settings + "\nVerify it's you"), false)
+  assert.equal(isPasskeySettings(settings + "\nUse your security key"), false)
+})
+
+test("passkey settings after a password do not require a second vault", async () => {
+  const r = await h.run("--profile", "code", "signin", "Code site", s.url + "/signinoptions/login")
+  assert.equal(r.code, 0, r.all)
+  assert.match(r.out, /✓ signed in: Code site/)
+  assert.match(r.out, /signinoptions\/passkeys/)
+  clean(r.all)
+  await h.run("--profile", "code", "close")
 })
 
 test("a sign-in that did not happen does not exit 0: not found is 2", async () => {

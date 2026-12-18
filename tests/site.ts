@@ -338,6 +338,14 @@ async function key() {
             200,
             page(state.signedIn ? "Welcome" : "Not signed in", state.signedIn ? `<p>Signed in as ${USER}.</p>` : ""),
           )
+        case "/signinoptions/login":
+          if (q.method === "POST") {
+            const ok = form.get("username") === USER && form.get("password") === PASSWORD
+            return send(303, "", { location: ok ? "/signinoptions/passkeys" : "/signinoptions/login" })
+          }
+          return send(200, page("Sign in", signForm("/signinoptions/login")))
+        case "/signinoptions/passkeys":
+          return send(200, page("Settings", "<h1>Passkeys and security keys</h1><button>Create a passkey</button>"))
         // A password, then a passkey.
         case "/pk/login":
           if (q.method === "POST") {

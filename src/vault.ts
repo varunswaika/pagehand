@@ -7,6 +7,17 @@ import fs from "node:fs"
 import path from "node:path"
 import { HELD } from "./config.ts"
 
+// A sign-in can redirect back to passkey settings, even at a URL containing "signin".
+export function isPasskeySettings(text: string): boolean {
+  return (
+    /^passkeys and security keys$/im.test(text) &&
+    /^(create|add|manage) (a )?passkey(s)?$/im.test(text) &&
+    !/verify (it.s you|your identity)|use (a |your )?(passkey|security key)|insert (a |your )?security key|touch id|face id|windows hello/i.test(
+      text,
+    )
+  )
+}
+
 export interface Item {
   id: string
   name: string
